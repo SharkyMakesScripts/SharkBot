@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.0.4
+// @version      4.0.5
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.0.4';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.0.5';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -5275,17 +5275,29 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const gain = cg.perDay * ((1 + ifBonus(L0 + n)) / (1 + ifBonus(L0)) - 1);
         return { L0, n, cost: n ? spent / n : 0, spent, gain, off: facIsOff(fac) || (fac.slider === 0) };
     }
-    function incomeFacLines(slot, spend, planGain, planProfit30) {
+    // Areas vs Income Facility, side by side (since v4.0.5): total cost (credits and materials, plus the plan's training turns at
+    // your turn value), daily profit once complete, that profit as % of the total cost per day, and days to earn the cost back.
+    // The Income Facility is bought with the same credits; its engineers and energy upkeep aren't counted.
+    function incomeFacLines(slot, spend, planGain, planProfit30, planTurnCost) {
         const c = incomeFacCompare(slot, spend);
         const out = ['', 'COMPARED WITH INCOME FACILITY (same credits)'];
         if (c.error) return [...out, `  ${c.error}`];
-        const sg = (v) => (v >= 0 ? '+' : '−') + fmt(Math.abs(v));
-        out.push(`  Lv ${c.L0.toLocaleString()} → ${(c.L0 + c.n).toLocaleString()} (+${c.n.toLocaleString()}) · spend ${fmt(c.spent)} (the game's cost: 500 M × (1 + k^2.2) credits + gold, per level)`);
-        out.push(`  +${fmt(c.gain)} credits/day from day 0 · pays back ${c.gain > 0 ? (c.spent / c.gain).toFixed(1) + ' d' : '—'}`);
-        out.push(`  Difference (plan − Income Facility): ${sg(planGain - c.gain)}/day once full · ${sg(planProfit30 - (c.gain * 30 - c.spent))} after 30 days`);
+        const aTot = spend + (planTurnCost || 0), iTot = c.spent;
+        const pct = (g, t) => t > 0 ? (g / t * 100).toFixed(3) + '%' : '—', be = (g, t) => g > 0 ? Math.ceil(t / g).toLocaleString() + ' d' : '—';
+        const W = 26, row = (l, a, b) => `  ${l.padEnd(18)}${String(a).padEnd(W)}${b}`;
+        out.push(row('', 'Areas (this plan)', `Income Facility (Lv ${c.L0.toLocaleString()} → ${(c.L0 + c.n).toLocaleString()})`),
+            row('Credits + mats', fmt(spend), fmt(iTot)),
+            row("Turns' value", planTurnCost ? fmt(planTurnCost) : '—', '—'),
+            row('Total cost', fmt(aTot), fmt(iTot)),
+            row('Daily profit', '+' + fmt(planGain), '+' + fmt(c.gain)),
+            row('% of cost / day', pct(planGain, aTot), pct(c.gain, iTot)),
+            row('Earns cost back', be(planGain, aTot), be(c.gain, iTot)));
+        const ra = aTot > 0 ? planGain / aTot : 0, ri = iTot > 0 ? c.gain / iTot : 0;
+        out.push(`  Better return: ${ri > ra ? 'Income Facility' : ra > ri ? 'Areas' : 'equal'}${ra && ri ? ` (${(Math.max(ra, ri) / Math.min(ra, ri)).toFixed(2)}× the other per credit)` : ''}. Areas earn once their workers are trained; the Income Facility from day 0.`);
         if (c.off) out.push('  Its slider is at 0% in the game: these levels give nothing until you turn it on (shown as if on).');
         return out;
     }
+
 
     // Split the capital between options, a slice at a time, always buying where the next
     // slice earns the most credits per day per credit. Materials you own are valued at
@@ -5413,7 +5425,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (!opts.length) return [...out, title, ...(notes.length ? notes : [emptyMsg || 'No saved data to plan with yet.'])];
         // One option (Turn Gen, Area): buy as many levels as the capital allows
         const plan = planSpend(opts, cap.available, opts.length === 1);
-        const ifc = use.cg && plan.rows.length && plan.gain > 0 && !plan.rows.some(r => /income\s*facilit/i.test(r.o.label)) ? incomeFacLines(slot, plan.spent, plan.gain, plan.p30) : [];
+        const ifc = use.cg && plan.rows.length && plan.gain > 0 && !plan.rows.some(r => /income\s*facilit/i.test(r.o.label)) ? incomeFacLines(slot, plan.spent, plan.gain, plan.p30, plan.tCost) : [];
         return [...out, ...planLines(plan, title), ...ifc, ...(notes.length ? ['', ...notes] : []),
             '', 'Each calculator assumes all capital goes here. Best Spend splits it.'];
     }
@@ -9023,7 +9035,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const cs = ids.map(id => ({ id, c: incomeFacCompare(id, plan.spent) })), ok = cs.filter(x => !x.c.error).sort((a, b) => b.c.gain - a.c.gain);
             const pick = ok[0] || cs[0];
             H.push(`<div class="sa-label" style="margin:10px 0 4px">Compared with Income Facility${pick && !pick.c.error ? ' · ' + escapeHtml(shortName(pick.id)) : ''}</div>
-                <pre class="sa-recommend" style="margin:0; white-space:pre-wrap">${escapeHtml(incomeFacLines(pick.id, plan.spent, plan.gain, plan.p30).slice(2).join('\n'))}</pre>`);
+                <pre class="sa-recommend" style="margin:0; white-space:pre-wrap">${escapeHtml(incomeFacLines(pick.id, plan.spent, plan.gain, plan.p30, plan.tCost).slice(2).join('\n'))}</pre>`);
         }
         // Options and notes
         H.push(`<div class="sa-label" style="margin:10px 0 4px">Options looked at</div><div class="sa-slot-meta">${
