@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.0.2
+// @version      4.0.4
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.0.2';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.0.4';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -784,6 +784,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             <div class="sa-tab" data-tab="factorycalc">Factory</div>
             <div class="sa-tab" data-tab="printer">Money Printer</div>
             <div class="sa-tab" data-tab="barracks">Barracks</div>
+            <div class="sa-tab" data-tab="incomefac">Income Facility</div>
             <div class="sa-tab" data-tab="invcreate" title="Interest of an investment you create">Invest Create</div>
             <div class="sa-tab" data-tab="creditgen">Credit Gen</div>
             <div class="sa-tab" data-tab="resgen">Resource Gen</div>
@@ -1064,6 +1065,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 </div>
                 <div class="sa-section"><div class="sa-form" id="sa-xc-barracks-form"></div></div>
                 <div class="sa-section"><div class="sa-label">Result</div><div class="sa-recommend" id="sa-xc-barracks-result" style="white-space:normal">—</div></div>
+            </div>
+            <div class="sa-pane" data-pane="incomefac">
+                <div class="sa-section">
+                    <div class="sa-label">Income Facility upgrade cost</div>
+                    <div style="font-size:10px; color:var(--muted)">Each level from k to k + 1 costs 500,000,000 × (1 + k^2.2) credits and round(3 + 3 × k^1.5) gold; the bonus is +0.4 × level^1.17 % credits per tick. Starting level from Facilities on the planet picked in Training. ● filled from saved data, ○ typed</div>
+                </div>
+                <div class="sa-section"><div class="sa-form" id="sa-xc-incomefac-form"></div></div>
+                <div class="sa-section"><div class="sa-label">Result</div><div class="sa-recommend" id="sa-xc-incomefac-result" style="white-space:normal">—</div></div>
             </div>
             <div class="sa-pane" data-pane="invcreate">
                 <div class="sa-section">
@@ -1677,7 +1686,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         planet:      ['units', 'facilities', 'inventory', 'nation'],
         empire:      ['overview', 'research', 'bank', 'cards', 'missions'],
         global:      ['market', 'investments'],
-        calculators: ['storage', 'area', 'turns', 'training', 'rescalc', 'energy', 'productivity', 'creditgen', 'resgen', 'unitvalue', 'optimizer', 'valueopt', 'trapcalc', 'factorycalc', 'printer', 'barracks', 'invcreate', 'attack', 'assassin'],
+        calculators: ['storage', 'area', 'turns', 'training', 'rescalc', 'energy', 'productivity', 'creditgen', 'resgen', 'unitvalue', 'optimizer', 'valueopt', 'trapcalc', 'factorycalc', 'printer', 'barracks', 'incomefac', 'invcreate', 'attack', 'assassin'],
         statements:  ['stbalance', 'stincome', 'stcash', 'stholder'],
         admin:       ['admin', 'adminusers', 'plist', 'players', 'viewer', 'fleets', 'admmissions'],
     };
@@ -1944,7 +1953,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     function onTabShown(name) { return lagTimed(() => onTabShownRaw(name), '=showing tab ' + name)(); }
     function onTabShownRaw(name) {
         const group = groupOf(name);
-        if (['factorycalc', 'printer', 'barracks', 'invcreate', 'attack', 'assassin'].includes(name) && typeof sbReady !== 'undefined' && sbReady) { try { renderXc(name); } catch (e) {} }
+        if (['factorycalc', 'printer', 'barracks', 'incomefac', 'invcreate', 'attack', 'assassin'].includes(name) && typeof sbReady !== 'undefined' && sbReady) { try { renderXc(name); } catch (e) {} }
         if (name === "valueopt" && typeof sbReady !== "undefined" && sbReady) { try { renderValueOpt(); } catch (e) {} }
         if ((name === 'bank' || name === 'investments') && typeof sbReady !== 'undefined' && sbReady) { try { renderBank(); fetchInvestments(false); } catch (e) {} }
         if (name === 'overview' && typeof sbReady !== 'undefined' && sbReady) { try { renderOverview(); } catch (e) {} }
@@ -5141,6 +5150,16 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         return bc ? Math.abs(bc.value) : 0;
     }
 
+    // Income Facility upgrade cost (since v4.0.4; matches the game at levels 1, 2, 3, 10, 100 and 1,000): going from level k to k + 1
+    // costs 500,000,000 × (1 + k^2.2) credits and round(3 + 3 × k^1.5) gold. Bonus: +0.4 × level^1.17 % credits.
+    function ifCost(S, E) {
+        if (!(E > S)) return { credits: 0, gold: 0 };
+        const n = E - S, credits = 5e8 * (n + sumPowQuick(S, E - 1, 2.2));
+        let gold = 0; if (n <= 5000) { for (let k = S; k < E; k++) gold += Math.round(3 + 3 * Math.pow(k, 1.5)); } else gold = Math.round(3 * n + 3 * sumPowQuick(S, E - 1, 1.5));
+        return { credits, gold };
+    }
+    const ifBonus = (L) => 0.4 * Math.pow(L, 1.17) / 100;
+    function ifLevel(slot) { const f = (getFSlot(slot)?.items || []).find(i => i.kind !== 'area' && /income\s*facilit/i.test(cleanName(i.name)) && i.value != null); return f ? { L: Math.round(levelFrom(f).value), fac: f } : null; }
     // Spending options on one planet. use: { cg, rg, tick, area: name | true }
     // Each option: { label, L0, cum(E) → { credits, mats }, gain(E) → credits/day vs L0 }
     function spendOptions(slot, use, notes) {
@@ -5207,6 +5226,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 });
             }
         }
+        // Income Facility levels (since v4.0.4, Best Spend): more credits per tick on this planet
+        if (use.income && cg) {
+            const il = ifLevel(slot);
+            if (il) { const L0 = il.L;
+                opts.push({ slot, label: `${pn} · Income Facility`, short: 'Income Facility', L0, what: 'income %',
+                    cum: (E) => { const c = ifCost(L0, E); return { credits: c.credits, mats: { Gold: c.gold } }; },
+                    gain: (E) => cg.perDay * ((1 + ifBonus(E)) / (1 + ifBonus(L0)) - 1), hasGain: cg.perDay > 0 }); }
+        }
         return opts;
     }
 
@@ -5237,22 +5264,23 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
     // Income Facility levels for the same credits (cost per level typed in Best Spend; an estimate until its formula is known)
     function incomeFacCompare(slot, spend) {
-        const cost = parseNumber(GM_getValue('sa-if-cost', ''));
-        const fac = (getFSlot(slot)?.items || []).find(i => i.kind !== 'area' && /income\s*facilit/i.test(cleanName(i.name)) && i.value != null);
+        const il = ifLevel(slot), fac = il && il.fac;
         let cg = null; try { cg = cgModel(slot); } catch (e) {}
         if (!fac || !cg) return { error: !fac ? 'Income Facility level not saved (scan Facilities)' : 'fill Credit Gen first' };
-        if (!(cost > 0)) return { error: 'type the cost of one Income Facility level in Best Spend to compare' };
-        const L0 = Math.round(levelFrom(fac).value), n = Math.floor(spend / cost);
-        const f = (L) => 0.4 * Math.pow(L, 1.17) / 100;
-        const gain = cg.perDay * ((1 + f(L0 + n)) / (1 + f(L0)) - 1);
-        return { L0, n, cost, spent: n * cost, gain, off: facIsOff(fac) || (fac.slider === 0) };
+        // Real cost since v4.0.4: the most levels the same credits buy (gold valued at market prices)
+        const L0 = il.L, total = (E) => { const c = ifCost(L0, E); return c.credits + matsInCredits({ Gold: c.gold }).value; };
+        let lo = L0, hi = L0 + 1; while (total(hi) <= spend && hi < L0 + 1e9) { lo = hi; hi = L0 + (hi - L0) * 2; }
+        while (hi - lo > 1) { const m = Math.floor((lo + hi) / 2); if (total(m) <= spend) lo = m; else hi = m; }
+        const n = lo - L0, spent = total(lo);
+        const gain = cg.perDay * ((1 + ifBonus(L0 + n)) / (1 + ifBonus(L0)) - 1);
+        return { L0, n, cost: n ? spent / n : 0, spent, gain, off: facIsOff(fac) || (fac.slider === 0) };
     }
     function incomeFacLines(slot, spend, planGain, planProfit30) {
         const c = incomeFacCompare(slot, spend);
         const out = ['', 'COMPARED WITH INCOME FACILITY (same credits)'];
         if (c.error) return [...out, `  ${c.error}`];
         const sg = (v) => (v >= 0 ? '+' : '−') + fmt(Math.abs(v));
-        out.push(`  Lv ${c.L0.toLocaleString()} → ${(c.L0 + c.n).toLocaleString()} (+${c.n.toLocaleString()}) · spend ${fmt(c.spent)} (estimate: ${fmt(c.cost)} a level)`);
+        out.push(`  Lv ${c.L0.toLocaleString()} → ${(c.L0 + c.n).toLocaleString()} (+${c.n.toLocaleString()}) · spend ${fmt(c.spent)} (the game's cost: 500 M × (1 + k^2.2) credits + gold, per level)`);
         out.push(`  +${fmt(c.gain)} credits/day from day 0 · pays back ${c.gain > 0 ? (c.spent / c.gain).toFixed(1) + ' d' : '—'}`);
         out.push(`  Difference (plan − Income Facility): ${sg(planGain - c.gain)}/day once full · ${sg(planProfit30 - (c.gain * 30 - c.spent))} after 30 days`);
         if (c.off) out.push('  Its slider is at 0% in the game: these levels give nothing until you turn it on (shown as if on).');
@@ -6223,7 +6251,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     var unregArmed = false;
 
     // Admin: log in (checked by the Apps Script) and browse everyone's shared data
-    var adminPublic = null, adminPre = null, publicMsg = '', adminAutoTried = false, relockArmed = false, relockMsg = '', suggestMsg = '';
+    var setPublicArmed = false, adminPublic = null, adminPre = null, publicMsg = '', adminAutoTried = false, relockArmed = false, relockMsg = '', suggestMsg = '';
     var adminCreds = null, adminData = null, adminUsers = null, adminResetArmed = null, adminSelfNote = '', adminPullAt = null, adminPullMsg = '', adminPullTimer = null;
     function renderAdmin() {
         const view = document.getElementById('sa-admin-view');
@@ -6258,6 +6286,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                     setAdminIn(true);
                     applyLock(); renderAdmin(); renderShareSettings(); loadAdminUsers(); renderPlayers(); fetchOnline(true); fetchHolders(true);
                     adminSync();   // shared admin data (since v3.8.0)
+                    if (updLoad().preBlocked || regLoad().status === 'update') { updSave({ preBlocked: false }); checkReg(true).then(() => { try { applyLock(); } catch (e) {} }); }   // the server now knows this is an admin copy (since v4.0.3)
                 } catch (e) { adminCreds = null; msg.textContent = 'Login failed: ' + e.message; if (/wrong|password|refused/i.test(e.message)) GM_deleteValue('sa-admin-login'); }
             };
             view.querySelector('#sa-adm-login').addEventListener('click', go);
@@ -6319,6 +6348,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         view.querySelector('#sa-adm-refresh').addEventListener('click', adminRefresh);
         view.querySelector('#sa-adm-channel')?.addEventListener('change', (e) => { GM_setValue('sa-update-channel', e.target.value); checkUpdate(true); });
         view.querySelector('#sa-adm-setpublic')?.addEventListener('click', async () => {
+            if (!setPublicArmed) return; setPublicArmed = false;
             try { const r = await gmPost(shareUrl(), Object.assign({ action: 'setpublic', publicVersion: VERSION, user: adminCreds.user, pass: adminCreds.pass, version: VERSION }, regIdentity()));
                   if (r && r.ok) { adminPublic = r.publicVersion; publicMsg = `v${r.publicVersion} is now public: commit it as SharkBot.user.js too.`; } else publicMsg = 'Failed: ' + ((r && r.error) || 'no answer');
             } catch (e) { publicMsg = 'Failed: ' + e.message; }
@@ -7240,6 +7270,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const nm = (x) => escapeHtml(String(x || '').trim());
         let ask = null;
         if (btn.id === 'sa-adm-clear') { const c = clearCandidates(); ask = { what: `Clear ${c.names.length} players (1-player alliances and players with no alliance) from Players and Alliances for every admin?`, arm: () => { clearArmed = true; } }; }
+        else if (btn.id === 'sa-adm-setpublic') ask = { what: `Make v${escapeHtml(VERSION)} the public version? Every player will then be allowed to run it (until now it's an admin-only pre-release). Commit it as SharkBot.user.js too.`, arm: () => { setPublicArmed = true; } };
         else if (btn.id === 'sa-adm-relock') ask = { what: 'Make every player type their SharkBot password again? Open copies lock within a minute (Remember me included); admin copies aren\'t affected.', arm: () => { relockArmed = true; } };
         else if (btn.id === 'sa-fl-reset') ask = { what: 'Delete ALL fleet history (every saved fleet, scan and maximum) for every admin? This can\'t be undone.', arm: () => { flResetArmed = true; } };
         else if (btn.id === 'sa-temp-del') ask = { what: `Delete the temp profile for ${nm(tempPick && tempPick.name)}?`, arm: () => { tempDelArmed = true; } };
@@ -8942,7 +8973,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (!ids.length) { out.textContent = 'Save at least one planet first (Facilities, Units, Inventory).'; out.classList.add('sa-warn'); return; }
         out.classList.remove('sa-warn');
         const notes = [];
-        const opts = [...ids.flatMap(id => spendOptions(id, { cg: true, rg: true, tick: true, area: true }, notes)),
+        const opts = [...ids.flatMap(id => spendOptions(id, { cg: true, rg: true, tick: true, area: true, income: true }, notes)),
                       ...researchOptions(notes, { cg: true, rg: true })];
         const cap = capitalFor({});
         const plan = planSpend(opts, cap.available);
@@ -11334,6 +11365,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             if (i.kind === 'area') { const full = Math.round(40000 * sumPowQuick(1, L, 1.7)), ak = p.slot + '|' + nm, cp = (memo.ac[ak] ?? (memo.ac[ak] = areaCardPct(p.slot, nm))) / 100; add(`${nm} (level ${fmt(L)})`, full * (1 - cp), null, full * cp, cp ? ` (−${+(cp * 100).toFixed(2)}% card)` : ''); }
             else if (/tick\s*generator/i.test(nm)) { const n = L, s25 = sumPowQuick(1, L - 1, 2.5), s13 = sumPowQuick(1, L - 1, 1.3), s15 = sumPowQuick(1, L - 1, 1.5);
                 add(`Tick Generator (level ${fmt(L)})`, 8e8 * n + 1.2e9 * s25, { Gold: n + 8 * s13, Iron: 3 * n + 10 * s15, Tritium: n + 10 * s13 }); }
+            else if (/income\s*facilit/i.test(nm)) { const c = ifCost(0, L); add(`Income Facility (level ${fmt(L)})`, c.credits, { Gold: c.gold }); }   // since v4.0.4
             else if (/barracks/i.test(nm)) {}
             else out.unknown.push(nm);
         });
@@ -12246,6 +12278,20 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 `<div class="sa-slot-meta" style="margin-top:4px">Iron and gold count at sell price for what you own and buy price for the rest.</div>`;
         },
     };
+    XC.incomefac = {   // since v4.0.4
+        fields: [['start', 'Starting level', () => ifLevel(trSlot())?.L ?? null, 'scan Facilities'],
+            ['end', 'Ending level', null, 'blank = start + 10']],
+        render: (v) => {
+            const S = Math.max(0, Math.round(v.start || 0)), E = v.end != null ? Math.round(v.end) : S + 10;
+            if (!(E > S)) return 'Ending level must be above the starting level.';
+            const c = ifCost(S, E), mc = matsInCredits({ Gold: c.gold }), total = c.credits + mc.value;
+            return xkv([['Levels', `${S.toLocaleString()} → ${E.toLocaleString()} (+${(E - S).toLocaleString()})`],
+                ['Bonus', `+${(ifBonus(S) * 100).toFixed(1)}% → +${(ifBonus(E) * 100).toFixed(1)}% credits per tick`],
+                ['Total cost (credits)', xf(c.credits)], ['Total gold', xf(c.gold)],
+                ['<b>Total in credits</b>', `<b>${xf(total)}</b>${mc.missing.length ? ` <span style="color:var(--muted)">(no market price: ${escapeHtml(mc.missing.join(', '))})</span>` : ''}`]]) +
+                `<div class="sa-slot-meta" style="margin-top:4px">Gold counts at sell price for what you own and buy price for the rest. Engineers and energy upkeep aren't counted.</div>`;
+        },
+    };
     // Invest Create (Tier I)
     XC.invcreate = {
         fields: [['credits', 'Credits put in', null, 'e.g. 20 Sx'], ['turns', 'Turns put in', null, 'e.g. 200,000'],
@@ -12437,7 +12483,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // Given formula (complete and from the game's players / Sharky) or Assumed (SharkBot's own model or a fill-in);
     // "More detail" = every input and where it came from, and each step; "Nerdy details" (inside) = exact formulas and edge cases.
     const HOW_RESULT = { storage: 'sa-ts-result', area: 'sa-ar-result', turns: 'sa-tn-result', training: 'sa-tr-result', rescalc: 'sa-rc-result',
-        energy: 'sa-en-result', productivity: 'sa-pr-result', factorycalc: 'sa-xc-factorycalc-result', printer: 'sa-xc-printer-result', barracks: 'sa-xc-barracks-result',
+        energy: 'sa-en-result', productivity: 'sa-pr-result', factorycalc: 'sa-xc-factorycalc-result', printer: 'sa-xc-printer-result', barracks: 'sa-xc-barracks-result', incomefac: 'sa-xc-incomefac-result',
         invcreate: 'sa-xc-invcreate-result', creditgen: 'sa-tg-result', resgen: 'sa-rg-result', unitvalue: 'sa-uv-result',
         optimizer: 'sa-opt-result', valueopt: 'sa-vo-result', trapcalc: 'sa-tc-view', attack: 'sa-xc-attack-result', assassin: 'sa-xc-assassin-result' };
     var howOpen = {};
@@ -12509,7 +12555,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         storage: ['facilities', 'brains'], area: ['facilities', 'research', 'cards', ...CAPITAL_SRC], turns: ['facilities', 'cards', ...CAPITAL_SRC],
         training: ['units', 'facilities', 'research', 'cards'], rescalc: ['research', 'units', 'facilities', 'cards', 'market', 'brains'],
         energy: ['facilities', 'research', 'cards', 'brains'], productivity: ['units', 'research', 'nation', 'colony', 'cards'],
-        factorycalc: ['units', 'facilities', 'research'], printer: ['print', ...CAPITAL_SRC], barracks: ['units', 'cards', 'market'], invcreate: ['central', 'cards'],
+        factorycalc: ['units', 'facilities', 'research'], printer: ['print', ...CAPITAL_SRC], barracks: ['units', 'cards', 'market'], incomefac: ['facilities', 'market'], invcreate: ['central', 'cards'],
         creditgen: ['units', 'facilities', 'research', 'colony', 'cards', 'central', ...CAPITAL_SRC], resgen: ['units', 'facilities', 'research', 'colony', 'cards', 'market'],
         unitvalue: ['units', 'facilities', 'colony', 'cards', 'market'],
         optimizer: ['units', 'facilities', 'research', 'colony', 'cards', 'central', ...CAPITAL_SRC], valueopt: ['units', 'facilities', 'research', 'colony', 'cards', 'central', 'market'],
@@ -12754,7 +12800,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // At the top of every subtab with parts that open and close. Display only: nothing new is loaded.
     const EA_PANES = ['units', 'research', 'facilities', 'bank', 'trapcalc', 'cards', 'admin', 'adminusers', 'players', 'plist', 'fleets',
         // calculators: open or close the "How it's calculated" drop-downs (since v3.16.0)
-        'missions', 'admmissions', 'storage', 'area', 'turns', 'training', 'rescalc', 'energy', 'productivity', 'factorycalc', 'printer', 'barracks', 'invcreate', 'creditgen', 'resgen', 'unitvalue', 'optimizer', 'valueopt', 'attack', 'assassin'];
+        'missions', 'admmissions', 'storage', 'area', 'turns', 'training', 'rescalc', 'energy', 'productivity', 'factorycalc', 'printer', 'barracks', 'incomefac', 'invcreate', 'creditgen', 'resgen', 'unitvalue', 'optimizer', 'valueopt', 'attack', 'assassin'];
     function eaApply(name, open) {
         const root = document.querySelector(`#${PANEL_ID} .sa-pane[data-pane="${name}"]`);
         if (!root) return;
@@ -12932,7 +12978,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         'assassin|def:targeted unit 4': ['Fourth targeted unit.', 'Typed by you: from a spy report.'], 'assassin|def:assassin tech': ['Defender\'s assassin tech.', 'Typed by you, if you know it.'],
         'assassin|def:card %': ['Defender\'s card.', 'Typed by you, if you know it.'],
     };
-    const CALC_PANES = ['storage', 'area', 'turns', 'training', 'rescalc', 'energy', 'productivity', 'creditgen', 'resgen', 'unitvalue', 'optimizer', 'valueopt', 'trapcalc', 'factorycalc', 'printer', 'barracks', 'invcreate', 'attack', 'assassin'];
+    const CALC_PANES = ['storage', 'area', 'turns', 'training', 'rescalc', 'energy', 'productivity', 'creditgen', 'resgen', 'unitvalue', 'optimizer', 'valueopt', 'trapcalc', 'factorycalc', 'printer', 'barracks', 'incomefac', 'invcreate', 'attack', 'assassin'];
     function infoFor(pane, label, def) {
         const l = String(label || '').replace(/\s+/g, ' ').replace(/ⓘ/g, '').trim().toLowerCase(); if (!l) return null;
         const keys = [pane + '|' + (def ? 'def:' : '') + l, pane + '|' + l, pane + '|def:' + l, '*|' + l];
