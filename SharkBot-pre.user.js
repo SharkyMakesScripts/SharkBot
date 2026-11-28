@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.0.5
+// @version      4.0.6
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.0.5';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.0.6';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -933,6 +933,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 <div class="sa-section">
                     <div class="sa-label">Credit Generation</div>
                     <div id="sa-cg-pcbox" style="margin-bottom:6px"></div>
+                    <div id="sa-cg-split" style="margin-bottom:6px; font-size:11px; display:flex; gap:6px; align-items:center; flex-wrap:wrap"></div>
                     <div class="sa-recommend" id="sa-tg-result">—</div>
                 </div>
             </div>
@@ -3984,7 +3985,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         el.querySelector('#sa-cg-pc').addEventListener('change', (e) => { GM_setValue('sa-cg-prodcard', e.target.checked); refreshCalcs(); renderStatements(); });
     }
     function updateTurnGenResult() {
-        renderProdCardBox();
+        renderProdCardBox(); if (!document.getElementById('sa-cgs-mode')) renderCgSplit();
         const slot = GM_getValue('sa-turngen-active', 'A');
         const data = tgLoad(slot);
         const v = {};
@@ -4003,7 +4004,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         }
         out.classList.remove('sa-warn');
         out.textContent = [...(res.breakdown || []),
-            ...calcPlanBlock(slot, { cg: true, area: true }, 'BEST AREAS FOR CREDITS (Area Size → more workers)',
+            ...calcPlanBlock(slot, { cg: true, area: true, split: true }, 'BEST AREAS FOR CREDITS (Area Size → more workers)',
                 'No Industrial or Commercial Area saved for this planet: scan Facilities → Areas.')].join('\n');
     }
 
@@ -4011,6 +4012,21 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         GM_setValue('sa-turngen-active', e.target.value);
         renderTurnGen();
     });
+    // All capital here: Areas only, a % split, or exact amounts between areas and the Income Facility (since v4.0.6)
+    function cgSplit() { return Object.assign({ mode: 'areas', pct: 70, areaAmt: '', ifAmt: '' }, GM_getValue('sa-cg-split', {}) || {}); }
+    function renderCgSplit() {
+        const box = document.getElementById('sa-cg-split'); if (!box) return;
+        const sp = cgSplit();
+        box.innerHTML = `<span>All capital here:</span>
+            <select class="sa-select" id="sa-cgs-mode" style="width:auto"><option value="areas" ${sp.mode === 'areas' ? 'selected' : ''}>Areas only</option><option value="pct" ${sp.mode === 'pct' ? 'selected' : ''}>Split by %</option><option value="exact" ${sp.mode === 'exact' ? 'selected' : ''}>Exact amounts</option></select>
+            ${sp.mode === 'pct' ? `<input type="range" id="sa-cgs-pct" min="0" max="100" step="5" value="${+sp.pct || 0}" style="width:120px"> <span>${+sp.pct || 0}% areas · ${100 - (+sp.pct || 0)}% Income Facility</span>` : ''}
+            ${sp.mode === 'exact' ? `<label>Areas <input class="sa-amt" id="sa-cgs-a" style="width:90px" value="${escapeHtml(sp.areaAmt)}" placeholder="e.g. 150 Sx"></label><label>Income Facility <input class="sa-amt" id="sa-cgs-i" style="width:90px" value="${escapeHtml(sp.ifAmt)}" placeholder="e.g. 50 Sx"></label>` : ''}`;
+        const save = (p) => { GM_setValue('sa-cg-split', Object.assign(cgSplit(), p)); renderCgSplit(); updateTurnGenResult(); };
+        box.querySelector('#sa-cgs-mode').addEventListener('change', (e) => save({ mode: e.target.value }));
+        box.querySelector('#sa-cgs-pct')?.addEventListener('change', (e) => save({ pct: +e.target.value }));
+        box.querySelector('#sa-cgs-a')?.addEventListener('change', (e) => save({ areaAmt: e.target.value.trim() }));
+        box.querySelector('#sa-cgs-i')?.addEventListener('change', (e) => save({ ifAmt: e.target.value.trim() }));
+    }
     document.getElementById('sa-tg-fill').addEventListener('click', () =>
         tgFillFromSaved(GM_getValue('sa-turngen-active', 'A')));
     renderTurnGen();
@@ -5423,6 +5439,25 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const cap = capitalFor({});
         const out = ['', '━━ ALL CAPITAL HERE ━━', ...capitalLines(cap), ''];
         if (!opts.length) return [...out, title, ...(notes.length ? notes : [emptyMsg || 'No saved data to plan with yet.'])];
+        // Split between areas and the Income Facility (Credit Gen, since v4.0.6): combined result only
+        const sp = use.split ? cgSplit() : null;
+        if (sp && sp.mode !== 'areas') {
+            const amt = (t) => { if (!String(t || '').trim()) return 0; const pa = parseAmount(t); return pa && !pa.error ? pa.value : null; };
+            let aB, iB;
+            if (sp.mode === 'pct') { aB = cap.available * (+sp.pct || 0) / 100; iB = cap.available - aB; }
+            else { aB = amt(sp.areaAmt); iB = amt(sp.ifAmt); if (aB == null || iB == null) return [...out, 'SPLIT: AREAS + INCOME FACILITY', "Couldn't read an amount: use e.g. 150 Sx or 5b gold."]; }
+            const ap = aB > 0 ? planSpend(opts, aB, false) : null, ic = iB > 0 ? incomeFacCompare(slot, iB) : null;
+            if (ic && ic.error) return [...out, 'SPLIT: AREAS + INCOME FACILITY', `  Income Facility: ${ic.error}`];
+            const aCost = ap ? ap.spent + (ap.tCost || 0) : 0, iCost = ic ? ic.spent : 0, tot = aCost + iCost, gain = (ap ? ap.gain : 0) + (ic ? ic.gain : 0);
+            const dd = (x) => Number.isFinite(x) ? (x < 10 ? x.toFixed(1) : Math.round(x).toLocaleString()) + ' d' : '—';
+            return [...out, 'SPLIT: AREAS + INCOME FACILITY (combined)',
+                `Budget: areas ${fmt(aB)} · Income Facility ${fmt(iB)}${aB + iB > cap.available + 1e-9 ? ' (what-if: more than the capital you set)' : ''}`,
+                `  Total cost: ${fmt(tot)}${ap && ap.tCost ? ` (incl. ${fmt(ap.tCost)} of training turns)` : ''}`,
+                `  Daily profit once complete: +${fmt(gain)} credits/day${ap && ap.tDays ? ` (areas full after ${dd(ap.tDays)})` : ''}`,
+                `  % of cost per day: ${tot > 0 ? (gain / tot * 100).toFixed(3) + '%' : '—'} · earns cost back in ${gain > 0 ? dd(tot / gain) : '—'}`,
+                `  Not spent: ${fmt(Math.max(0, (ap ? ap.left : 0)) + (ic ? Math.max(0, iB - ic.spent) : 0))}`,
+                ...(notes.length ? ['', ...notes] : []), '', 'Profits are added; the Income Facility bonus also lifts the new workers\' income a little, which isn\'t counted.'];
+        }
         // One option (Turn Gen, Area): buy as many levels as the capital allows
         const plan = planSpend(opts, cap.available, opts.length === 1);
         const ifc = use.cg && plan.rows.length && plan.gain > 0 && !plan.rows.some(r => /income\s*facilit/i.test(r.o.label)) ? incomeFacLines(slot, plan.spent, plan.gain, plan.p30, plan.tCost) : [];
