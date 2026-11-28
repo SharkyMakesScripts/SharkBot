@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.0.6
+// @version      4.0.7
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.0.6';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.0.7';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -3771,10 +3771,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
 
     // Best Hero card that raises productivity (only one card can be active); on unless unticked
+    // Productivity card: adds its % to productivity (since v4.0.7; it multiplied before). A typed % overrides the best saved card.
     function prodCard() {
         if (!GM_getValue('sa-cg-prodcard', true)) return null;
+        const typed = parseNumber(GM_getValue('sa-cg-prodcard-pct', ''));
+        if (typed != null) return { value: typed, stat: 'typed by you', typed: true };
         return bestCardPct(st => /productiv/.test(st) && !/cost/.test(st));
     }
+    const prodWithCard = (p, pc) => (p + (pc ? pc.value : 0)) / 100;   // productivity % + card %
     function calcTurnGen(v) {
         const need = ['industrial', 'commercial', 'mineSlaves', 'incomeFac',
                       'economy', 'productivity', 'galaxyFee'];
@@ -3785,7 +3789,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const fac = 0.4 * Math.pow(v.incomeFac, 1.17) / 100;
         const econ = 1 + 0.02 * v.economy;
         const pc = prodCard();
-        const prod = v.productivity / 100 * (1 + (pc ? pc.value / 100 : 0));
+        const prod = prodWithCard(v.productivity, pc);
         const fee = v.galaxyFee / 100;
         // Work mode only affects passive (per-tick) generation, not spending turns
         const base = (1 + fac) * prod;
@@ -3813,7 +3817,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             value: passive,
             passive, perTurn, passiveDay, printDay, printAvg,
             breakdown: [
-                ...(pc ? [`Productivity ${v.productivity}% × card +${pc.value}% = ${(prod * 100).toFixed(2)}%  (${pc.stat})`, ''] : []),
+                ...(pc ? [`Productivity ${v.productivity}% + card ${pc.value}% = ${(prod * 100).toFixed(2)}%  (${pc.stat})`, ''] : []),
                 'PASSIVE',
                 line('Per tick', passive, `work mode ×${work}`),
                 line('Per day', passiveDay, `× ${A.ticksPerDay.toLocaleString()} ticks`),
@@ -3979,10 +3983,12 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     function renderProdCardBox() {
         const el = document.getElementById('sa-cg-pcbox');
         if (!el) return;
-        const best = bestCardPct(st => /productiv/.test(st) && !/cost/.test(st)), on = GM_getValue('sa-cg-prodcard', true);
-        el.innerHTML = `<label class="sa-check"><input type="checkbox" id="sa-cg-pc" ${on && best ? 'checked' : ''} ${best ? '' : 'disabled'} />
+        const best = bestCardPct(st => /productiv/.test(st) && !/cost/.test(st)), on = GM_getValue('sa-cg-prodcard', true), typed = GM_getValue('sa-cg-prodcard-pct', '') || '';
+        el.innerHTML = `<label class="sa-check"><input type="checkbox" id="sa-cg-pc" ${on && (best || typed) ? 'checked' : ''} ${best || typed ? '' : 'disabled'} />
             <span>Productivity card <span style="color:var(--muted)">${best ? `+${best.value}% · ${escapeHtml(best.stat)} (untick if the game's productivity already includes it)` : '(none saved)'}</span></span></label>`;
+        el.insertAdjacentHTML('beforeend', `<label style="font-size:10px; margin-left:22px">Card % <input class="sa-amt" id="sa-cg-pcpct" style="width:60px" value="${escapeHtml(typed)}" placeholder="${best ? escapeHtml(String(best.value)) : 'type'}" title="Your own productivity card %, added to productivity. Blank = your best saved card"></label>`);
         el.querySelector('#sa-cg-pc').addEventListener('change', (e) => { GM_setValue('sa-cg-prodcard', e.target.checked); refreshCalcs(); renderStatements(); });
+        el.querySelector('#sa-cg-pcpct').addEventListener('change', (e) => { GM_setValue('sa-cg-prodcard-pct', e.target.value.trim()); refreshCalcs(); renderStatements(); });
     }
     function updateTurnGenResult() {
         renderProdCardBox(); if (!document.getElementById('sa-cgs-mode')) renderCgSplit();
@@ -5117,7 +5123,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (!res) return null;
         const mode = WORK_MODES.find(m => m[0] === v.workMode), work = mode ? mode[1] : 1;
         const pcm = prodCard();
-        const base = (1 + 0.4 * Math.pow(v.incomeFac, 1.17) / 100) * v.productivity / 100 * (1 + (pcm ? pcm.value / 100 : 0));
+        const base = (1 + 0.4 * Math.pow(v.incomeFac, 1.17) / 100) * prodWithCard(v.productivity, pcm);
         const econ = 1 + 0.02 * v.economy, fee = v.galaxyFee / 100, A = cgAssumptions();
         const dayMult = work * A.ticksPerDay + (1 - fee) * A.turnsPerDay * A.printDays / 7;
         return { perWorkerDay: { industrial: 8 * base * dayMult, commercial: 30 * base * econ * dayMult },
@@ -12756,7 +12762,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const v = m.v, r = m.res, fac = 0.4 * Math.pow(v.incomeFac, 1.17) / 100, econ = 1 + 0.02 * v.economy, A = cgAssumptions();
             return { badge: 'given', uses: [['Galaxy fee', v.galaxyFee + '%', 'from your Bank → Central bank scan'], ['Productivity', v.productivity + '%', 'from your colony status']], important: `Credits per tick = (industrial × 8 + commercial × 30 × Economy + mine slaves × 35) × (1 + Income Facility) × productivity × work mode = <b>${hf(r.passive)}</b>; a turn spent printing gives ${hf(r.perTurn)} after the galaxy fee.`,
                 steps: [`Industrial: ${hf(v.industrial)} × 8 = ${hf(v.industrial * 8)}`, `Commercial: ${hf(v.commercial)} × 30 × Economy ${econ.toFixed(2)} (1 + 2% × ${v.economy}) = ${hf(v.commercial * 30 * econ)}`,
-                    `Mine slaves: ${hf(v.mineSlaves)} × 35 = ${hf(v.mineSlaves * 35)}`, `× (1 + Income Facility ${(fac * 100).toFixed(2)}%) [0.4 × ${hn(v.incomeFac)}^1.17 %] × productivity ${v.productivity}%${prodCard() ? ` × card +${prodCard().value}%` : ''}`,
+                    `Mine slaves: ${hf(v.mineSlaves)} × 35 = ${hf(v.mineSlaves * 35)}`, `× (1 + Income Facility ${(fac * 100).toFixed(2)}%) [0.4 × ${hn(v.incomeFac)}^1.17 %] × productivity ${v.productivity}%${prodCard() ? ` + card ${prodCard().value}%` : ''}`,
                     `Per tick (× work mode ${m.work}) = ${hf(r.passive)}; per day × ${A.ticksPerDay.toLocaleString()} ticks = ${hf(r.passiveDay)}`,
                     `Printing per turn = same without work mode × (1 − galaxy fee ${v.galaxyFee}%) = ${hf(r.perTurn)}; per print day × ${A.turnsPerDay.toLocaleString()} turns = ${hf(r.printDay)}`],
                 nerdy: ['Each worker group: base × WorkMode × (1 + 0.4·IncomeFac^1.17/100) × Productivity (commercial also × (1 + 0.02·Economy)). Printing: no work mode, × (1 − galaxy fee). ✓ Given.',
