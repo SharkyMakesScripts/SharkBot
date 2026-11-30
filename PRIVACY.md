@@ -1,0 +1,47 @@
+# SharkBot Privacy Policy
+
+Last updated: November 29, 2026
+
+SharkBot is a free, fan-made helper for the browser game Space Alpha (spacealpha.net). It is made by Sharky and is not affiliated with the game's developers. This policy covers the SharkBot Chrome extension and the SharkBot userscript.
+
+## What SharkBot reads
+
+SharkBot runs only on spacealpha.net. It reads the game pages you open (for example your planets, units, facilities, research, inventory, bank and market prices) so its calculators can work. It does not read any other website, your browsing history, or anything outside the game.
+
+## What stays on your computer
+
+- Everything SharkBot reads is saved in your browser's own storage, on your computer.
+- Your SharkBot password, which locks that saved data, never leaves your browser. Nobody, including Sharky, can see or recover it.
+- Your settings, themes and the history SharkBot keeps (such as the TRAP tracker's holder and trade log) stay on your computer.
+
+## What is sent, and when
+
+SharkBot only sends data to its own server (a Google Apps Script web app run by Sharky). It sends:
+
+- **Registration:** your in-game name, the SharkBot version and a random install ID, so SharkBot can check whether your copy is approved and up to date.
+- **Shared game data, if you're registered:** a summary of your own saved game data (such as planets, units, facilities, research, bank and investment amounts) so it can be used for alliance and investment tools. Sharing is part of registering; you can unregister at any time.
+- **Other players' public investment lists:** only when you click to send them.
+- **Version checks:** SharkBot asks GitHub for the newest version number. Nothing about you is sent.
+
+SharkBot never sends your password, your browser data, or anything from other websites.
+
+## Who can see it
+
+Data sent to SharkBot's server can be seen by Sharky, who runs it. It is not sold, shared with advertisers, or given to anyone else. It is used only to run SharkBot's features.
+
+## Removing your data
+
+- Remove the extension (or the userscript) to delete everything saved on your computer.
+- Unregister in SharkBot, or contact Sharky, to have your shared data removed from the server.
+
+## Chrome Web Store Limited Use
+
+SharkBot's use of information follows the Chrome Web Store User Data Policy, including the Limited Use requirements. Data is used only to provide SharkBot's features, is not transferred to others except as described above, and is never used for advertising or to determine creditworthiness.
+
+## Contact
+
+Questions or removal requests: message Sharky in Space Alpha, or use the contact email on SharkBot's Chrome Web Store page.
+
+## Changes
+
+If this policy changes, the date at the top will be updated.
