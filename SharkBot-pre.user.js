@@ -5211,17 +5211,17 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // Σ k^p for k = a…b without looping more than 1,000 times (since v3.38.5; the loop below ran up to 2 million steps per area)
     // Since v4.2.12: levels 0–1,000 come from a running total worked out once per power, so every call is instant
     // (new accounts start at level 0, and the planners call this tens of thousands of times)
-    const SUMPOW_PRE = new Map(), SUMPOW_N = 1000;
     function sumPowPre(p) {
-        let pre = SUMPOW_PRE.get(p);
-        if (!pre) { pre = new Float64Array(SUMPOW_N + 2); for (let k = 0; k <= SUMPOW_N; k++) pre[k + 1] = pre[k] + Math.pow(k, p); SUMPOW_PRE.set(p, pre); }
+        const N = 1000, cache = sumPowPre.cache || (sumPowPre.cache = new Map());
+        let pre = cache.get(p);
+        if (!pre) { pre = new Float64Array(N + 2); for (let k = 0; k <= N; k++) pre[k + 1] = pre[k] + Math.pow(k, p); cache.set(p, pre); }
         return pre;   // pre[n] = Σ k^p for k = 0..n−1
     }
     function sumPowQuick(a, b, p) {
         if (b < a) return 0;
         let t = 0, A = a;
-        if (a >= 0 && a <= SUMPOW_N && Number.isInteger(a) && Number.isInteger(b)) {
-            const pre = sumPowPre(p), m = Math.min(b, SUMPOW_N);
+        if (a >= 0 && a <= 1000 && Number.isInteger(a) && Number.isInteger(b)) {
+            const pre = sumPowPre(p), m = Math.min(b, 1000);
             t = pre[m + 1] - pre[a];
             if (m === b) return t;
             A = m + 1;
