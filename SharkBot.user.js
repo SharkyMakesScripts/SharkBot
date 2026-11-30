@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.0.0
+// @version      4.2.14
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -13,8 +13,8 @@
 // @connect      script.google.com
 // @connect      script.googleusercontent.com
 // @connect      raw.githubusercontent.com
-// @updateURL    https://raw.githubusercontent.com/SharkyMakesScripts/SharkBot/main/SharkBot.user.js
-// @downloadURL  https://raw.githubusercontent.com/SharkyMakesScripts/SharkBot/main/SharkBot.user.js
+// @updateURL    https://raw.githubusercontent.com/SharkyMakesScripts/SharkBot/main/SharkBot-pre.user.js
+// @downloadURL  https://raw.githubusercontent.com/SharkyMakesScripts/SharkBot/main/SharkBot-pre.user.js
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.0.0';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.14';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -293,6 +293,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
 
     await sbLockGate();   // nothing below runs until SharkBot is unlocked (since v3.30.0)
+    // Since v4.1.2: Tampermonkey can run the same install twice; both runs wait at the lock, so check again for a panel before drawing one
+    if (document.getElementById(PANEL_ID)) { console.info(`[SharkBot] v${VERSION}: a panel is already showing; this extra run stops.`); return; }
 
     // ---------- page registry ----------
     const PAGES = {
@@ -501,6 +503,21 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         #${PANEL_ID} .sa-warn { border-left-color: var(--warn); }
         #${PANEL_ID}.collapsed .sa-body, #${PANEL_ID}.collapsed .sa-tabs,
         #${PANEL_ID}.collapsed .sa-maintabs, #${PANEL_ID}.collapsed .sa-grip { display: none; }
+        /* Logo-only mode (since v4.2.6): collapsed, the panel itself disappears and only the shark logo (#sa-mini) shows; pop-out windows stay */
+        #${PANEL_ID}.collapsed { background: transparent !important; border: 0 !important; box-shadow: none !important; width: 0 !important; height: 0 !important;
+            min-width: 0 !important; min-height: 0 !important; resize: none !important; pointer-events: none; }
+        #${PANEL_ID}.collapsed .sa-header { display: none !important; }
+        #${PANEL_ID}.collapsed > * { pointer-events: auto; }
+        #sa-mini { position: fixed; z-index: 999999; width: 40px; height: 40px; border-radius: 50%; display: none; align-items: center; justify-content: center;
+            font-size: 22px; line-height: 1; cursor: pointer; background: #14161c; border: 2px solid #e8893a; box-shadow: 0 4px 12px rgba(0,0,0,.5);
+            -webkit-user-select: none; user-select: none; }
+        #sa-mini.on { display: flex; }
+        /* Shrunk to the logo (since v4.2.14): the update bar hides and a dot on the logo says an update is out (red = required) */
+        #${PANEL_ID}.collapsed #sa-update-bar { display: none !important; }
+        #sa-mini.sa-upd::after { content: ''; position: absolute; top: 0; right: 0; width: 11px; height: 11px; border-radius: 50%; background: #50a0ff; border: 2px solid #14161c; }
+        #sa-mini.sa-upd-strong::after { background: #f59e0b; }
+        #sa-mini.sa-upd-need::after { background: #dc4646; }
+        #sa-mini:hover { transform: scale(1.08); }
         /* Resized or expanded: the panel has a set height and only the body scrolls */
         #${PANEL_ID}.sa-sized { display: flex; flex-direction: column; }
         #${PANEL_ID}.sa-sized .sa-body { flex: 1; min-height: 0; max-height: none; }
@@ -759,6 +776,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             <div class="sa-mtab" data-group="global" title="Game-wide: the market and every investment">Global</div>
             <div class="sa-mtab" data-group="calculators">Calculators</div>
             <div class="sa-mtab" data-group="statements">Statements</div>
+            <div class="sa-mtab" data-group="passive" title="Free income you can switch on with no effort">Passive income</div>
+            <div class="sa-mtab" data-group="trapwatch" title="An investment's earnings, holders and trades, from its windows in-game">TRAP tracker</div>
             <div class="sa-mtab" data-group="admin">Admin</div>
         </div>
         <div class="sa-tabs">
@@ -784,6 +803,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             <div class="sa-tab" data-tab="factorycalc">Factory</div>
             <div class="sa-tab" data-tab="printer">Money Printer</div>
             <div class="sa-tab" data-tab="barracks">Barracks</div>
+            <div class="sa-tab" data-tab="incomefac">Income Facility</div>
             <div class="sa-tab" data-tab="invcreate" title="Interest of an investment you create">Invest Create</div>
             <div class="sa-tab" data-tab="creditgen">Credit Gen</div>
             <div class="sa-tab" data-tab="resgen">Resource Gen</div>
@@ -797,6 +817,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             <div class="sa-tab" data-tab="stincome">Income</div>
             <div class="sa-tab" data-tab="stcash">Cash Flow</div>
             <div class="sa-tab" data-tab="stholder">Stockholder</div>
+            <div class="sa-tab" data-tab="passive">Passive income</div>
             <div class="sa-tab" data-tab="admin">Dashboard</div>
             <div class="sa-tab" data-tab="adminusers" id="sa-tab-adminusers">Users</div>
             <div class="sa-tab" data-tab="plist" title="Every player, without alliances">Players</div>
@@ -932,6 +953,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 <div class="sa-section">
                     <div class="sa-label">Credit Generation</div>
                     <div id="sa-cg-pcbox" style="margin-bottom:6px"></div>
+                    <div id="sa-cg-split" style="margin-bottom:6px; font-size:11px; display:flex; gap:6px; align-items:center; flex-wrap:wrap"></div>
                     <div class="sa-recommend" id="sa-tg-result">—</div>
                 </div>
             </div>
@@ -1064,6 +1086,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 </div>
                 <div class="sa-section"><div class="sa-form" id="sa-xc-barracks-form"></div></div>
                 <div class="sa-section"><div class="sa-label">Result</div><div class="sa-recommend" id="sa-xc-barracks-result" style="white-space:normal">—</div></div>
+            </div>
+            <div class="sa-pane" data-pane="incomefac">
+                <div class="sa-section">
+                    <div class="sa-label">Income Facility upgrade cost</div>
+                    <div style="font-size:10px; color:var(--muted)">Each level from k to k + 1 costs 500,000,000 × (1 + k^2.2) credits and round(3 + 3 × k^1.5) gold; the bonus is +0.4 × level^1.17 % credits per tick. Starting level from Facilities on the planet picked in Training. ● filled from saved data, ○ typed</div>
+                </div>
+                <div class="sa-section"><div class="sa-form" id="sa-xc-incomefac-form"></div></div>
+                <div class="sa-section"><div class="sa-label">Result</div><div class="sa-recommend" id="sa-xc-incomefac-result" style="white-space:normal">—</div></div>
             </div>
             <div class="sa-pane" data-pane="invcreate">
                 <div class="sa-section">
@@ -1304,6 +1334,20 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 </div>
                 <div id="sa-stcash-view"></div>
             </div>
+            <div class="sa-pane" data-pane="trapwatch">
+                <div class="sa-section">
+                    <div class="sa-label">TRAP tracker</div>
+                    <div style="font-size:10px; color:var(--muted); margin-bottom:6px">Open an investment in-game (Info, Top Holders, Trades) and its Earning report: SharkBot saves what each shows, on this computer only, and keeps a log of holder changes and trades. Nothing is sent.</div>
+                    <div id="sa-tt-view"></div>
+                </div>
+            </div>
+            <div class="sa-pane" data-pane="passive">
+                <div class="sa-section">
+                    <div class="sa-label">Passive income: free gains you can switch on</div>
+                    <div style="font-size:10px; color:var(--muted); margin-bottom:6px">No-effort changes with a good effect: an empty training slot, facilities that aren't at 100%. Ranked by credits per day; values count only what's made for free every tick (1,440 a day). Fleet checks come later.</div>
+                    <div id="sa-passive-view"></div>
+                </div>
+            </div>
             <div class="sa-pane" data-pane="stholder">
                 <div class="sa-section">
                     <div class="sa-label">Statement of stockholders' equity</div>
@@ -1396,6 +1440,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             </div>
         </div>
     `;
+    if (document.getElementById(PANEL_ID)) return;   // since v4.1.2: never draw a second panel
     document.body.appendChild(panel);
 
     // ---------- Themes ----------
@@ -1456,6 +1501,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             text: '#f0f1f2', soft: '#c8cacd', muted: '#9a9ea4', dim: '#6a6e74',
             accent: '#e6e8eb', 'accent-bg': '#33363b', num: '#d0d4da',
             pos: '#8fd49c', neg: '#ef8a8a', warn: '#e8c46a', danger: '#7a3a3a' } },
+        // Solarized Dark (since v4.2.7, Ethan Schoonover's palette): base03/base02 backgrounds, base0 text, yellow accent
+        solarized: { label: 'Solarized Dark', vars: {
+            bg: 'rgba(0, 43, 54, 0.97)', head1: '#073642', head2: '#002b36', hover: '#0a4250',
+            surface: '#002b36', surface2: '#073642', inset: '#00212b', btn: '#073642',
+            border: '#2a5560', line: '#0d3c47', row: 'rgba(7, 54, 66, 0.6)',
+            text: '#93a1a1', soft: '#839496', muted: '#657b83', dim: '#586e75',
+            accent: '#b58900', 'accent-bg': '#3a3a10', num: '#d33682',   // magenta (pink) numbers, as asked (since v4.2.9)
+            pos: '#859900', neg: '#dc322f', warn: '#cb4b16', danger: '#8a2422' } },
     };
     // Custom theme = a preset as the base, plus the colors the user picked
     const CUSTOM_KEYS = [
@@ -1508,14 +1561,28 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         offX = e.clientX - r.left;
         offY = e.clientY - r.top;
     });
+    // The header bar always stays fully on screen (since v4.1.1): it can't be dragged off any edge, and it's pulled back in
+    // when the window gets smaller
+    function clampXY(x, y) {
+        const r = panel.getBoundingClientRect(), hh = header.getBoundingClientRect().height || 40;
+        return { x: Math.max(0, Math.min(x, window.innerWidth - Math.min(r.width, window.innerWidth))), y: Math.max(0, Math.min(y, window.innerHeight - hh)) };
+    }
+    function clampPanel() {
+        if (panel.classList.contains('sa-max')) return;
+        const r = panel.getBoundingClientRect(), c = clampXY(r.left, r.top);
+        if (Math.abs(c.x - r.left) < 0.5 && Math.abs(c.y - r.top) < 0.5) return;
+        const z = uiZoom(); panel.style.left = c.x / z + 'px'; panel.style.top = c.y / z + 'px'; panel.style.right = 'auto';
+    }
     document.addEventListener('mousemove', (e) => {
         if (!dragging) return;
-        const z = uiZoom();
-        panel.style.left = (e.clientX - offX) / z + 'px';
-        panel.style.top = (e.clientY - offY) / z + 'px';
+        const z = uiZoom(), c = clampXY(e.clientX - offX, e.clientY - offY);
+        panel.style.left = c.x / z + 'px';
+        panel.style.top = c.y / z + 'px';
         panel.style.right = 'auto';
     });
     document.addEventListener('mouseup', () => { dragging = false; });
+    window.addEventListener('resize', () => { try { clampPanel(); } catch (e) {} });
+    setTimeout(() => { try { clampPanel(); } catch (e) {} }, 500);
 
     // ---------- size: resize grip, expand button, UI size ----------
     const SIZE_MIN = { w: 300, h: 250 }, SIZE_DEFAULT_W = 360;
@@ -1539,6 +1606,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         }
         panel.style.width = (s && s.w ? s.w : SIZE_DEFAULT_W) + 'px';
         panel.style.height = s && s.h ? s.h + 'px' : '';
+        setTimeout(() => { try { clampPanel(); } catch (e) {} }, 0);   // a bigger panel stays on screen (since v4.1.1)
         panel.classList.toggle('sa-sized', !!(s && s.h));
         fitHeight();
         try { renderUiSize(); } catch (e) {}
@@ -1640,17 +1708,47 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
 
     // ---------- collapse (persisted) ----------
-    const collapsed = GM_getValue('sa-collapsed', false) && !sbEmbedded;
-    if (collapsed) {
-        panel.classList.add('collapsed');
-        document.getElementById('sa-toggle').textContent = '+';
+    // Since v4.2.6 collapsing (−) leaves only the shark logo: click it to open, drag it to move (kept on screen, position remembered)
+    const mini = document.createElement('div');
+    mini.id = 'sa-mini'; mini.textContent = '🦈'; mini.title = 'Open SharkBot (drag to move)';
+    if (!sbEmbedded) document.body.appendChild(mini);
+    function miniPlace() {
+        const p = GM_getValue('sa-mini-pos', null) || { x: window.innerWidth - 60, y: 80 };
+        mini.style.left = Math.max(0, Math.min(p.x, window.innerWidth - 44)) + 'px';
+        mini.style.top = Math.max(0, Math.min(p.y, window.innerHeight - 44)) + 'px';
+        const cs = getComputedStyle(panel), bg = cs.getPropertyValue('--bg').trim(), ac = cs.getPropertyValue('--accent').trim();
+        if (bg) mini.style.background = bg; if (ac) mini.style.borderColor = ac;
     }
-    document.getElementById('sa-toggle').addEventListener('click', () => {
-        panel.classList.toggle('collapsed');
-        const isCol = panel.classList.contains('collapsed');
+    function setCollapsed(isCol) {
+        if (isCol && !GM_getValue('sa-mini-pos', null)) { const r = panel.getBoundingClientRect(); GM_setValue('sa-mini-pos', { x: r.left, y: r.top }); }
+        panel.classList.toggle('collapsed', isCol);
         document.getElementById('sa-toggle').textContent = isCol ? '+' : '−';
+        mini.classList.toggle('on', isCol);
+        if (isCol) { miniPlace(); try { renderUpdateBar(); } catch (e) {} } else { try { clampPanel(); } catch (e) {} }
         GM_setValue('sa-collapsed', isCol);
+    }
+    if (GM_getValue('sa-collapsed', false) && !sbEmbedded) setCollapsed(true);
+    document.getElementById('sa-toggle').addEventListener('click', () => setCollapsed(!panel.classList.contains('collapsed')));
+    mini.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const sx = e.clientX, sy = e.clientY, r = mini.getBoundingClientRect();
+        let moved = false;
+        const move = (ev) => {
+            const dx = ev.clientX - sx, dy = ev.clientY - sy;
+            if (!moved && Math.hypot(dx, dy) < 4) return;   // a small wobble is still a click
+            moved = true;
+            mini.style.left = Math.max(0, Math.min(r.left + dx, window.innerWidth - r.width)) + 'px';
+            mini.style.top = Math.max(0, Math.min(r.top + dy, window.innerHeight - r.height)) + 'px';
+        };
+        const up = () => {
+            document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up);
+            if (moved) GM_setValue('sa-mini-pos', { x: parseFloat(mini.style.left), y: parseFloat(mini.style.top) });
+            else setCollapsed(false);
+        };
+        document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
     });
+    window.addEventListener('resize', () => { if (mini.classList.contains('on')) miniPlace(); });
 
     // ---------- tabs ----------
     let activeTab = GM_getValue('sa-active-tab', 'debug');
@@ -1677,8 +1775,10 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         planet:      ['units', 'facilities', 'inventory', 'nation'],
         empire:      ['overview', 'research', 'bank', 'cards', 'missions'],
         global:      ['market', 'investments'],
-        calculators: ['storage', 'area', 'turns', 'training', 'rescalc', 'energy', 'productivity', 'creditgen', 'resgen', 'unitvalue', 'optimizer', 'valueopt', 'trapcalc', 'factorycalc', 'printer', 'barracks', 'invcreate', 'attack', 'assassin'],
+        calculators: ['storage', 'area', 'turns', 'training', 'rescalc', 'energy', 'productivity', 'creditgen', 'resgen', 'unitvalue', 'optimizer', 'valueopt', 'trapcalc', 'factorycalc', 'printer', 'barracks', 'incomefac', 'invcreate', 'attack', 'assassin'],
         statements:  ['stbalance', 'stincome', 'stcash', 'stholder'],
+        passive:     ['passive'],   // since v4.1.0
+        trapwatch:   ['trapwatch'], // since v4.2.0
         admin:       ['admin', 'adminusers', 'plist', 'players', 'viewer', 'fleets', 'admmissions'],
     };
     const groupOf = (tab) => Object.keys(TAB_GROUPS).find(g => TAB_GROUPS[g].includes(tab)) || 'general';
@@ -1944,10 +2044,12 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     function onTabShown(name) { return lagTimed(() => onTabShownRaw(name), '=showing tab ' + name)(); }
     function onTabShownRaw(name) {
         const group = groupOf(name);
-        if (['factorycalc', 'printer', 'barracks', 'invcreate', 'attack', 'assassin'].includes(name) && typeof sbReady !== 'undefined' && sbReady) { try { renderXc(name); } catch (e) {} }
+        if (['factorycalc', 'printer', 'barracks', 'incomefac', 'invcreate', 'attack', 'assassin'].includes(name) && typeof sbReady !== 'undefined' && sbReady) { try { renderXc(name); } catch (e) {} }
         if (name === "valueopt" && typeof sbReady !== "undefined" && sbReady) { try { renderValueOpt(); } catch (e) {} }
         if ((name === 'bank' || name === 'investments') && typeof sbReady !== 'undefined' && sbReady) { try { renderBank(); fetchInvestments(false); } catch (e) {} }
         if (name === 'overview' && typeof sbReady !== 'undefined' && sbReady) { try { renderOverview(); } catch (e) {} }
+        if (name === 'passive' && typeof sbReady !== 'undefined' && sbReady) { try { renderPassive(); } catch (e) {} }
+        if (name === 'trapwatch' && typeof sbReady !== 'undefined' && sbReady) { try { renderTrapTrack(); } catch (e) {} }
         if ((name === 'missions' || name === 'admmissions') && typeof sbReady !== 'undefined' && sbReady) { try { renderMissions(); } catch (e) {} }
         if (name === 'trapcalc' && typeof sbReady !== 'undefined' && sbReady) { try { renderTrapCalc(); fetchInvestments(false); fetchHolders(false); } catch (e) {} }
         if (group === 'statements' && typeof STMT_TABS !== 'undefined' && STMT_TABS) { try { renderStatements(); } catch (e) {} }
@@ -2270,7 +2372,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 buy: r.buyPriceDisplay, sell: r.sellPriceDisplay }))
             .sort((a, b) => b.spread - a.spread).slice(0, 5);
         return [
-            `${m.resourceCount} resources · ${m.cardsFound} cards`,
+            `${m.resourceCount} resources${m.stillUnknown && m.stillUnknown.length ? ` · no price yet: ${m.stillUnknown.join(', ')}` : ''}`,
             'Widest BUY–SELL spreads:',
             ...spread.map(s => `  • ${s.name}: ${s.buy} / ${s.sell} (${(s.spread * 100).toFixed(1)}%)`),
         ].join('\n');
@@ -2677,7 +2779,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const info = await PAGES[pageKey].scan();
             lastScan = { page: pageKey, url: location.href,
                 timestamp: new Date().toISOString(), ...info };
-            dump.textContent = JSON.stringify(lastScan, null, 2);
+            lagSpan('after a scan: scan output', () => { dump.textContent = JSON.stringify(lastScan, null, 2); });
             if (pageKey === 'train-units') {
                 rec.textContent = summarizeTrainUnits(lastScan);
             } else if (pageKey === 'research') {
@@ -2686,7 +2788,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 rec.textContent = summarizeFacilities(lastScan);
             } else if (pageKey === 'market') {
                 rec.textContent = summarizeMarket(lastScan);
-                saveMarket(lastScan.market);
+                lagSpan('after a scan: save market', () => saveMarket(lastScan.market));
             } else if (pageKey === 'bank') {
                 const b = lastScan.bank, g = lastScan.galaxyFee;
                 const tr = lastScan.traps;
@@ -2719,14 +2821,10 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         status.textContent = 'scan complete · ' + new Date().toLocaleTimeString();
 
         // Refresh dependent tabs
-        renderSlots();
-        renderResearchSlots();
-        renderFacilitiesSlots();
-        renderMarket();
-        renderInventory();
-        updateTurns();
-        renderBank(); renderTraps();
-        renderTurnGen();
+        // Each part timed for the lag report (since v4.2.11; this runs after an await, which the report can't time by itself)
+        const S = (n, fn) => lagSpan('after a scan: ' + n, fn);
+        S('Units', renderSlots); S('Research', renderResearchSlots); S('Facilities', renderFacilitiesSlots); S('Market', renderMarket);
+        S('Inventory', renderInventory); S('turns', updateTurns); S('Bank', renderBank); S('TRAPs', renderTraps); S('Turn Gen', renderTurnGen);
     }
 
     async function copyScan() {
@@ -3062,9 +3160,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (sc.brainBoost) GM_setValue('sa-brain-boost', sc.brainBoost);
         if (rc && (rc.brains || rc.diamonds || rc.ssb)) {
             const prev = bdCounts() || {};
+            // On the Research page itself, what it shows replaces the old counts (since v4.2.13), so a wrong count doesn't linger
+            const onR = !!(sc.research && sc.research.items && sc.research.items.length);
             GM_setValue('sa-bd-counts', { savedAt: new Date().toISOString(),
-                brains: rc.brains || prev.brains || null, diamonds: rc.diamonds || prev.diamonds || null,
-                ssb: rc.ssb || prev.ssb || null });
+                brains: rc.brains || (onR ? null : prev.brains) || null, diamonds: rc.diamonds || (onR ? null : prev.diamonds) || null,
+                ssb: rc.ssb || (onR ? null : prev.ssb) || null });
             saved.push('brains/diamonds/SSB');
         }
         // Bank, Central bank, galaxy fee and market are stored by the scan itself
@@ -3094,7 +3194,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     document.getElementById('sa-scan').title = 'Scan this page and save everything to the open planet\'s slot';
     document.getElementById('sa-copy').addEventListener('click', copyScan);
     document.getElementById('sa-lag').addEventListener('click', async (e) => {
-        const btn = e.currentTarget; if (LAG.on) { LAG.stop = true; return; }   // a second click ends the recording early (since v3.38.3)
+        const btn = e.currentTarget; if (LAG.on) { LAG.stop = true; return; }
+        // The browser only lets a click copy (since v4.2.12): a report that couldn't be copied by itself is copied by the next click
+        if (LAG.pending) { const t = LAG.pending; LAG.pending = null; try { await navigator.clipboard.writeText(t); btn.textContent = '✓ Lag report copied'; } catch (err) { btn.textContent = 'Copy failed: select the report below'; } __st(() => { btn.textContent = '⏱ Copy lag report'; }, 4000); return; }   // a second click ends the recording early (since v3.38.3)
         LAG.stop = false; LAG.on = true; LAG.tasks.clear(); LAG.runs = []; const longs = [], start = performance.now();
         let po = null; try { po = new PerformanceObserver(l => l.getEntries().forEach(x => longs.push({ t0: x.startTime, d: x.duration }))); po.observe({ type: 'longtask', buffered: false }); } catch (err) {}
         for (let s = 30; s > 0 && !LAG.stop; s--) { btn.textContent = `⏱ Recording… ${s} s · click to stop`; for (let q = 0; q < 10 && !LAG.stop; q++) await new Promise(r => __st(r, 100)); }
@@ -3114,9 +3216,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             `SharkBot's busiest work: ${ms(tasks.reduce((t, x) => t + x[1].total, 0))} in total (${(tasks.reduce((t, x) => t + x[1].total, 0) / (secs * 10)).toFixed(1)}% of the time)`,
             ...tasks.slice(0, 15).map(([l, x]) => `  ${ms(x.total)} · ${x.n}× · longest ${ms(x.max)} · ${l}`)];
         const txt = lines.join('\n');
-        try { await navigator.clipboard.writeText(txt); btn.textContent = '✓ Lag report copied'; }
-        catch (err) { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); btn.textContent = '✓ Lag report copied'; } catch (e2) { btn.textContent = 'Copy failed: it\'s below'; } ta.remove(); }
         const dump = document.getElementById('sa-dump'); if (dump) dump.textContent = txt;
+        try { await navigator.clipboard.writeText(txt); btn.textContent = '✓ Lag report copied'; }
+        catch (err) { LAG.pending = txt; btn.textContent = '⧉ Click to copy the lag report'; return; }   // kept until clicked
         __st(() => { btn.textContent = '⏱ Copy lag report'; }, 4000);
     });
 
@@ -3761,10 +3863,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
 
     // Best Hero card that raises productivity (only one card can be active); on unless unticked
+    // Productivity card: adds its % to productivity (since v4.0.7; it multiplied before). A typed % overrides the best saved card.
     function prodCard() {
         if (!GM_getValue('sa-cg-prodcard', true)) return null;
+        const typed = parseNumber(GM_getValue('sa-cg-prodcard-pct', ''));
+        if (typed != null) return { value: typed, stat: 'typed by you', typed: true };
         return bestCardPct(st => /productiv/.test(st) && !/cost/.test(st));
     }
+    const prodWithCard = (p, pc) => (p + (pc ? pc.value : 0)) / 100;   // productivity % + card %
     function calcTurnGen(v) {
         const need = ['industrial', 'commercial', 'mineSlaves', 'incomeFac',
                       'economy', 'productivity', 'galaxyFee'];
@@ -3775,7 +3881,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const fac = 0.4 * Math.pow(v.incomeFac, 1.17) / 100;
         const econ = 1 + 0.02 * v.economy;
         const pc = prodCard();
-        const prod = v.productivity / 100 * (1 + (pc ? pc.value / 100 : 0));
+        const prod = prodWithCard(v.productivity, pc);
         const fee = v.galaxyFee / 100;
         // Work mode only affects passive (per-tick) generation, not spending turns
         const base = (1 + fac) * prod;
@@ -3803,7 +3909,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             value: passive,
             passive, perTurn, passiveDay, printDay, printAvg,
             breakdown: [
-                ...(pc ? [`Productivity ${v.productivity}% × card +${pc.value}% = ${(prod * 100).toFixed(2)}%  (${pc.stat})`, ''] : []),
+                ...(pc ? [`Productivity ${v.productivity}% + card ${pc.value}% = ${(prod * 100).toFixed(2)}%  (${pc.stat})`, ''] : []),
                 'PASSIVE',
                 line('Per tick', passive, `work mode ×${work}`),
                 line('Per day', passiveDay, `× ${A.ticksPerDay.toLocaleString()} ticks`),
@@ -3873,7 +3979,10 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         TG_FIELDS.forEach(f => {
             if (!f.from) return;
             const hit = src[f.from.kind].find(x => f.from.match.test(cleanName(x.name)) || f.from.match.test(x.name));
-            const lv = hit ? (f.from.kind === 'units' ? { value: hit.value, display: hit.display } : levelFrom(hit)) : null;
+            let lv = hit ? (f.from.kind === 'units' ? { value: hit.value, display: hit.display } : levelFrom(hit)) : null;
+            // Not on a page that was scanned: a new account has none yet, so it counts as 0 (since v4.2.3)
+            const scanned = src[f.from.kind].length || (f.from.kind === 'units' ? !!getSlot(slot) : f.from.kind === 'facilities' ? !!getFSlot(slot) : !!getRSlot('A'));
+            if ((!hit || (lv && lv.value == null && f.from.kind === 'research')) && (scanned || f.from.kind === 'research')) lv = { value: 0, display: '0' };   // research never scanned counts as 0 (since v4.2.8)
             if (lv && lv.value != null) {
                 if (canSet(f.key)) {
                     data.values[f.key] = lv.display || String(lv.value);
@@ -3969,13 +4078,15 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     function renderProdCardBox() {
         const el = document.getElementById('sa-cg-pcbox');
         if (!el) return;
-        const best = bestCardPct(st => /productiv/.test(st) && !/cost/.test(st)), on = GM_getValue('sa-cg-prodcard', true);
-        el.innerHTML = `<label class="sa-check"><input type="checkbox" id="sa-cg-pc" ${on && best ? 'checked' : ''} ${best ? '' : 'disabled'} />
+        const best = bestCardPct(st => /productiv/.test(st) && !/cost/.test(st)), on = GM_getValue('sa-cg-prodcard', true), typed = GM_getValue('sa-cg-prodcard-pct', '') || '';
+        el.innerHTML = `<label class="sa-check"><input type="checkbox" id="sa-cg-pc" ${on && (best || typed) ? 'checked' : ''} ${best || typed ? '' : 'disabled'} />
             <span>Productivity card <span style="color:var(--muted)">${best ? `+${best.value}% · ${escapeHtml(best.stat)} (untick if the game's productivity already includes it)` : '(none saved)'}</span></span></label>`;
+        el.insertAdjacentHTML('beforeend', `<label style="font-size:10px; margin-left:22px">Card % <input class="sa-amt" id="sa-cg-pcpct" style="width:60px" value="${escapeHtml(typed)}" placeholder="${best ? escapeHtml(String(best.value)) : 'type'}" title="Your own productivity card %, added to productivity. Blank = your best saved card"></label>`);
         el.querySelector('#sa-cg-pc').addEventListener('change', (e) => { GM_setValue('sa-cg-prodcard', e.target.checked); refreshCalcs(); renderStatements(); });
+        el.querySelector('#sa-cg-pcpct').addEventListener('change', (e) => { GM_setValue('sa-cg-prodcard-pct', e.target.value.trim()); refreshCalcs(); renderStatements(); });
     }
     function updateTurnGenResult() {
-        renderProdCardBox();
+        renderProdCardBox(); if (!document.getElementById('sa-cgs-mode')) renderCgSplit();
         const slot = GM_getValue('sa-turngen-active', 'A');
         const data = tgLoad(slot);
         const v = {};
@@ -3994,7 +4105,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         }
         out.classList.remove('sa-warn');
         out.textContent = [...(res.breakdown || []),
-            ...calcPlanBlock(slot, { cg: true, area: true }, 'BEST AREAS FOR CREDITS (Area Size → more workers)',
+            ...calcPlanBlock(slot, { cg: true, area: true, split: true }, 'BEST AREAS FOR CREDITS (Area Size → more workers)',
                 'No Industrial or Commercial Area saved for this planet: scan Facilities → Areas.')].join('\n');
     }
 
@@ -4002,6 +4113,21 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         GM_setValue('sa-turngen-active', e.target.value);
         renderTurnGen();
     });
+    // All capital here: Areas only, a % split, or exact amounts between areas and the Income Facility (since v4.0.6)
+    function cgSplit() { return Object.assign({ mode: 'areas', pct: 70, areaAmt: '', ifAmt: '' }, GM_getValue('sa-cg-split', {}) || {}); }
+    function renderCgSplit() {
+        const box = document.getElementById('sa-cg-split'); if (!box) return;
+        const sp = cgSplit();
+        box.innerHTML = `<span>All capital here:</span>
+            <select class="sa-select" id="sa-cgs-mode" style="width:auto"><option value="areas" ${sp.mode === 'areas' ? 'selected' : ''}>Areas only</option><option value="pct" ${sp.mode === 'pct' ? 'selected' : ''}>Split by %</option><option value="exact" ${sp.mode === 'exact' ? 'selected' : ''}>Exact amounts</option></select>
+            ${sp.mode === 'pct' ? `<input type="range" id="sa-cgs-pct" min="0" max="100" step="5" value="${+sp.pct || 0}" style="width:120px"> <span>${+sp.pct || 0}% areas · ${100 - (+sp.pct || 0)}% Income Facility</span>` : ''}
+            ${sp.mode === 'exact' ? `<label>Areas <input class="sa-amt" id="sa-cgs-a" style="width:90px" value="${escapeHtml(sp.areaAmt)}" placeholder="e.g. 150 Sx"></label><label>Income Facility <input class="sa-amt" id="sa-cgs-i" style="width:90px" value="${escapeHtml(sp.ifAmt)}" placeholder="e.g. 50 Sx"></label>` : ''}`;
+        const save = (p) => { GM_setValue('sa-cg-split', Object.assign(cgSplit(), p)); renderCgSplit(); updateTurnGenResult(); };
+        box.querySelector('#sa-cgs-mode').addEventListener('change', (e) => save({ mode: e.target.value }));
+        box.querySelector('#sa-cgs-pct')?.addEventListener('change', (e) => save({ pct: +e.target.value }));
+        box.querySelector('#sa-cgs-a')?.addEventListener('change', (e) => save({ areaAmt: e.target.value.trim() }));
+        box.querySelector('#sa-cgs-i')?.addEventListener('change', (e) => save({ ifAmt: e.target.value.trim() }));
+    }
     document.getElementById('sa-tg-fill').addEventListener('click', () =>
         tgFillFromSaved(GM_getValue('sa-turngen-active', 'A')));
     renderTurnGen();
@@ -4375,11 +4501,17 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // Saved value for a field on this planet (null if unknown)
     function rgSaved(slot, f) {
         if (f.from === 'colony') { const c = GM_getValue('sa-colony-' + slot, null); return c && c.productivity != null ? String(c.productivity) : null; }
-        if (f.from === 'slider') { const it = (getFSlot(slot)?.items || []).find(i => i.kind !== 'area' && f.match.test(cleanName(i.name))); return it && it.slider != null ? String(it.slider) : null; }
+        if (f.from === 'slider') { const all = getFSlot(slot)?.items || [], it = all.find(i => i.kind !== 'area' && f.match.test(cleanName(i.name)));
+            if (!it && all.some(i => i.kind !== 'area')) return '0';   // facility not built yet (since v4.2.3)
+            return it && it.slider != null ? String(it.slider) : null; }
         const list = f.from === 'units' ? (getSlot(slot)?.units || []).map(u => ({ name: u.name, v: u.countDisplay || u.count }))
             : f.from === 'facilities' ? (getFSlot(slot)?.items || []).filter(i => i.kind !== 'area').map(i => ({ name: i.name, v: i.valueDisplay || i.value }))
             : f.from === 'research' ? (getRSlot('A')?.items || []).map(i => { const lv = levelFrom(i); return { name: i.name, v: lv.value != null ? lv.value : (i.valueDisplay || i.value) }; }) : [];
         const hit = list.find(i => f.match.test(cleanName(i.name)) || f.match.test(String(i.name).trim()));
+        // Scanned but not listed, or listed with no level: none yet (new account), so 0 (since v4.2.3; an empty scanned page counts since v4.2.4)
+        const scanned = f.from === 'units' ? !!getSlot(slot) : f.from === 'facilities' ? !!getFSlot(slot) : f.from === 'research' ? !!getRSlot('A') : false;
+        if ((!hit || (hit.v == null && f.from === 'research')) && (list.length || scanned)) return '0';
+        if (!hit && f.from === 'research') return '0';   // research never scanned: new accounts have no Research page yet, so 0 (since v4.2.8)
         return hit && hit.v != null ? String(hit.v) : null;
     }
     // Turns per day from this planet's Tick Generator (TPM × 1,440)
@@ -4657,7 +4789,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // Euler–Maclaurin sum, accurate to far better than display precision at these levels.
     function sumPow(a, b, p) {
         if (b < a) return 0;
-        if (b - a <= 2e6) { let t = 0; for (let k = a; k <= b; k++) t += Math.pow(k, p); return t; }
+        if (b - a <= 2e6) return sumPowQuick(a, b, p);   // since v4.2.12 (was up to 2 million terms one by one)
         const F = (x) => Math.pow(x, p + 1) / (p + 1);
         return F(b) - F(a) + (Math.pow(a, p) + Math.pow(b, p)) / 2 + p / 12 * (Math.pow(b, p - 1) - Math.pow(a, p - 1));
     }
@@ -4917,6 +5049,15 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             let el = null;
             try { el = document.evaluate(xp, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; } catch (e) {}
             if (!el) return;
+            // Since v4.2.13 the spot must show this kind's icon or name: event items (like presents) can sit in the same place
+            const re = bdKinds().find(x => x[0] === k)[2];
+            let ok = false;
+            for (let n = el, i = 0; n && i < 3 && !ok; i++, n = n.parentElement) {
+                if ((n.textContent || '').length > 120) break;
+                ok = Array.from(n.querySelectorAll('img')).concat(n.tagName === 'IMG' ? [n] : []).some(img => re.test(`${img.getAttribute('src') || ''} ${img.alt || ''} ${img.title || ''}`))
+                    || re.test(n.getAttribute('title') || '') || re.test((n.textContent || '').replace(/[\d.,\s]+/g, ' '));
+            }
+            if (!ok) return;
             const r = readAmountCell(el);
             if (r.value != null) { put(k, r.value, r.display, 'page'); return; }
             const m = (el.textContent || '').replace(/\s+/g, ' ').match(new RegExp(NUM));
@@ -5068,16 +5209,34 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // Σ k^p, a..b inclusive; closed form for big spans or high levels (same method for a
     // given a, so differences between two calls are smooth)
     // Σ k^p for k = a…b without looping more than 1,000 times (since v3.38.5; the loop below ran up to 2 million steps per area)
+    // Since v4.2.12: levels 0–1,000 come from a running total worked out once per power, so every call is instant
+    // (new accounts start at level 0, and the planners call this tens of thousands of times)
+    function sumPowPre(p) {
+        const N = 1000, cache = sumPowPre.cache || (sumPowPre.cache = new Map());
+        let pre = cache.get(p);
+        if (!pre) { pre = new Float64Array(N + 2); for (let k = 0; k <= N; k++) pre[k + 1] = pre[k] + Math.pow(k, p); cache.set(p, pre); }
+        return pre;   // pre[n] = Σ k^p for k = 0..n−1
+    }
     function sumPowQuick(a, b, p) {
         if (b < a) return 0;
-        const m = Math.min(b, a + 999); let t = 0; for (let k = a; k <= m; k++) t += Math.pow(k, p);
-        if (m === b) return t;
-        const A = m + 1, F = (x) => Math.pow(x, p + 1) / (p + 1);
+        let t = 0, A = a;
+        if (a >= 0 && a <= 1000 && Number.isInteger(a) && Number.isInteger(b)) {
+            const pre = sumPowPre(p), m = Math.min(b, 1000);
+            t = pre[m + 1] - pre[a];
+            if (m === b) return t;
+            A = m + 1;
+        } else {
+            const m = Math.min(b, a + 999); for (let k = a; k <= m; k++) t += Math.pow(k, p);
+            if (m === b) return t;
+            A = m + 1;
+        }
+        const F = (x) => Math.pow(x, p + 1) / (p + 1);
         return t + F(b) - F(A) + (Math.pow(A, p) + Math.pow(b, p)) / 2 + p / 12 * (Math.pow(b, p - 1) - Math.pow(A, p - 1));
     }
     function sumPowFast(a, b, p) {
         if (b < a) return 0;
-        if (a < 50 && b - a <= 2e6) { let t = 0; for (let k = a; k <= b; k++) t += Math.pow(k, p); return t; }
+        // Since v4.2.10: low starting levels (new accounts start at 0) no longer add up to 2 million terms one by one on every call
+        if (a < 50) return sumPowQuick(a, b, p);
         const F = (x) => Math.pow(x, p + 1) / (p + 1);
         return F(b) - F(a) + (Math.pow(a, p) + Math.pow(b, p)) / 2 + p / 12 * (Math.pow(b, p - 1) - Math.pow(a, p - 1));
     }
@@ -5092,7 +5251,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (!res) return null;
         const mode = WORK_MODES.find(m => m[0] === v.workMode), work = mode ? mode[1] : 1;
         const pcm = prodCard();
-        const base = (1 + 0.4 * Math.pow(v.incomeFac, 1.17) / 100) * v.productivity / 100 * (1 + (pcm ? pcm.value / 100 : 0));
+        const base = (1 + 0.4 * Math.pow(v.incomeFac, 1.17) / 100) * prodWithCard(v.productivity, pcm);
         const econ = 1 + 0.02 * v.economy, fee = v.galaxyFee / 100, A = cgAssumptions();
         const dayMult = work * A.ticksPerDay + (1 - fee) * A.turnsPerDay * A.printDays / 7;
         return { perWorkerDay: { industrial: 8 * base * dayMult, commercial: 30 * base * econ * dayMult },
@@ -5141,6 +5300,16 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         return bc ? Math.abs(bc.value) : 0;
     }
 
+    // Income Facility upgrade cost (since v4.0.4; matches the game at levels 1, 2, 3, 10, 100 and 1,000): going from level k to k + 1
+    // costs 500,000,000 × (1 + k^2.2) credits and round(3 + 3 × k^1.5) gold. Bonus: +0.4 × level^1.17 % credits.
+    function ifCost(S, E) {
+        if (!(E > S)) return { credits: 0, gold: 0 };
+        const n = E - S, credits = 5e8 * (n + sumPowQuick(S, E - 1, 2.2));
+        let gold = 0; if (n <= 5000) { for (let k = S; k < E; k++) gold += Math.round(3 + 3 * Math.pow(k, 1.5)); } else gold = Math.round(3 * n + 3 * sumPowQuick(S, E - 1, 1.5));
+        return { credits, gold };
+    }
+    const ifBonus = (L) => 0.4 * Math.pow(L, 1.17) / 100;
+    function ifLevel(slot) { const f = (getFSlot(slot)?.items || []).find(i => i.kind !== 'area' && /income\s*facilit/i.test(cleanName(i.name)) && i.value != null); return f ? { L: Math.round(levelFrom(f).value), fac: f } : null; }
     // Spending options on one planet. use: { cg, rg, tick, area: name | true }
     // Each option: { label, L0, cum(E) → { credits, mats }, gain(E) → credits/day vs L0 }
     function spendOptions(slot, use, notes) {
@@ -5207,6 +5376,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 });
             }
         }
+        // Income Facility levels (since v4.0.4, Best Spend): more credits per tick on this planet
+        if (use.income && cg) {
+            const il = ifLevel(slot);
+            if (il) { const L0 = il.L;
+                opts.push({ slot, label: `${pn} · Income Facility`, short: 'Income Facility', L0, what: 'income %',
+                    cum: (E) => { const c = ifCost(L0, E); return { credits: c.credits, mats: { Gold: c.gold } }; },
+                    gain: (E) => cg.perDay * ((1 + ifBonus(E)) / (1 + ifBonus(L0)) - 1), hasGain: cg.perDay > 0 }); }
+        }
         return opts;
     }
 
@@ -5237,27 +5414,40 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
     // Income Facility levels for the same credits (cost per level typed in Best Spend; an estimate until its formula is known)
     function incomeFacCompare(slot, spend) {
-        const cost = parseNumber(GM_getValue('sa-if-cost', ''));
-        const fac = (getFSlot(slot)?.items || []).find(i => i.kind !== 'area' && /income\s*facilit/i.test(cleanName(i.name)) && i.value != null);
+        const il = ifLevel(slot), fac = il && il.fac;
         let cg = null; try { cg = cgModel(slot); } catch (e) {}
         if (!fac || !cg) return { error: !fac ? 'Income Facility level not saved (scan Facilities)' : 'fill Credit Gen first' };
-        if (!(cost > 0)) return { error: 'type the cost of one Income Facility level in Best Spend to compare' };
-        const L0 = Math.round(levelFrom(fac).value), n = Math.floor(spend / cost);
-        const f = (L) => 0.4 * Math.pow(L, 1.17) / 100;
-        const gain = cg.perDay * ((1 + f(L0 + n)) / (1 + f(L0)) - 1);
-        return { L0, n, cost, spent: n * cost, gain, off: facIsOff(fac) || (fac.slider === 0) };
+        // Real cost since v4.0.4: the most levels the same credits buy (gold valued at market prices)
+        const L0 = il.L, total = (E) => { const c = ifCost(L0, E); return c.credits + matsInCredits({ Gold: c.gold }).value; };
+        let lo = L0, hi = L0 + 1; while (total(hi) <= spend && hi < L0 + 1e9) { lo = hi; hi = L0 + (hi - L0) * 2; }
+        while (hi - lo > 1) { const m = Math.floor((lo + hi) / 2); if (total(m) <= spend) lo = m; else hi = m; }
+        const n = lo - L0, spent = total(lo);
+        const gain = cg.perDay * ((1 + ifBonus(L0 + n)) / (1 + ifBonus(L0)) - 1);
+        return { L0, n, cost: n ? spent / n : 0, spent, gain, off: facIsOff(fac) || (fac.slider === 0) };
     }
-    function incomeFacLines(slot, spend, planGain, planProfit30) {
+    // Areas vs Income Facility, side by side (since v4.0.5): total cost (credits and materials, plus the plan's training turns at
+    // your turn value), daily profit once complete, that profit as % of the total cost per day, and days to earn the cost back.
+    // The Income Facility is bought with the same credits; its engineers and energy upkeep aren't counted.
+    function incomeFacLines(slot, spend, planGain, planProfit30, planTurnCost) {
         const c = incomeFacCompare(slot, spend);
         const out = ['', 'COMPARED WITH INCOME FACILITY (same credits)'];
         if (c.error) return [...out, `  ${c.error}`];
-        const sg = (v) => (v >= 0 ? '+' : '−') + fmt(Math.abs(v));
-        out.push(`  Lv ${c.L0.toLocaleString()} → ${(c.L0 + c.n).toLocaleString()} (+${c.n.toLocaleString()}) · spend ${fmt(c.spent)} (estimate: ${fmt(c.cost)} a level)`);
-        out.push(`  +${fmt(c.gain)} credits/day from day 0 · pays back ${c.gain > 0 ? (c.spent / c.gain).toFixed(1) + ' d' : '—'}`);
-        out.push(`  Difference (plan − Income Facility): ${sg(planGain - c.gain)}/day once full · ${sg(planProfit30 - (c.gain * 30 - c.spent))} after 30 days`);
+        const aTot = spend + (planTurnCost || 0), iTot = c.spent;
+        const pct = (g, t) => t > 0 ? (g / t * 100).toFixed(3) + '%' : '—', be = (g, t) => g > 0 ? Math.ceil(t / g).toLocaleString() + ' d' : '—';
+        const W = 26, row = (l, a, b) => `  ${l.padEnd(18)}${String(a).padEnd(W)}${b}`;
+        out.push(row('', 'Areas (this plan)', `Income Facility (Lv ${c.L0.toLocaleString()} → ${(c.L0 + c.n).toLocaleString()})`),
+            row('Credits + mats', fmt(spend), fmt(iTot)),
+            row("Turns' value", planTurnCost ? fmt(planTurnCost) : '—', '—'),
+            row('Total cost', fmt(aTot), fmt(iTot)),
+            row('Daily profit', '+' + fmt(planGain), '+' + fmt(c.gain)),
+            row('% of cost / day', pct(planGain, aTot), pct(c.gain, iTot)),
+            row('Earns cost back', be(planGain, aTot), be(c.gain, iTot)));
+        const ra = aTot > 0 ? planGain / aTot : 0, ri = iTot > 0 ? c.gain / iTot : 0;
+        out.push(`  Better return: ${ri > ra ? 'Income Facility' : ra > ri ? 'Areas' : 'equal'}${ra && ri ? ` (${(Math.max(ra, ri) / Math.min(ra, ri)).toFixed(2)}× the other per credit)` : ''}. Areas earn once their workers are trained; the Income Facility from day 0.`);
         if (c.off) out.push('  Its slider is at 0% in the game: these levels give nothing until you turn it on (shown as if on).');
         return out;
     }
+
 
     // Split the capital between options, a slice at a time, always buying where the next
     // slice earns the most credits per day per credit. Materials you own are valued at
@@ -5376,16 +5566,36 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
 
     // Lines a calculator appends: what all capital could do there
-    function calcPlanBlock(slot, use, title, emptyMsg) {
+    function calcPlanBlock(slot, use, title, emptyMsg) { return lagSpan('All capital block: ' + (title || ''), () => calcPlanBlock0(slot, use, title, emptyMsg)); }
+    function calcPlanBlock0(slot, use, title, emptyMsg) {
         if (!sbReady) return [];
         const notes = [];
         const opts = spendOptions(slot, use, notes);
         const cap = capitalFor({});
         const out = ['', '━━ ALL CAPITAL HERE ━━', ...capitalLines(cap), ''];
         if (!opts.length) return [...out, title, ...(notes.length ? notes : [emptyMsg || 'No saved data to plan with yet.'])];
+        // Split between areas and the Income Facility (Credit Gen, since v4.0.6): combined result only
+        const sp = use.split ? cgSplit() : null;
+        if (sp && sp.mode !== 'areas') {
+            const amt = (t) => { if (!String(t || '').trim()) return 0; const pa = parseAmount(t); return pa && !pa.error ? pa.value : null; };
+            let aB, iB;
+            if (sp.mode === 'pct') { aB = cap.available * (+sp.pct || 0) / 100; iB = cap.available - aB; }
+            else { aB = amt(sp.areaAmt); iB = amt(sp.ifAmt); if (aB == null || iB == null) return [...out, 'SPLIT: AREAS + INCOME FACILITY', "Couldn't read an amount: use e.g. 150 Sx or 5b gold."]; }
+            const ap = aB > 0 ? planSpend(opts, aB, false) : null, ic = iB > 0 ? incomeFacCompare(slot, iB) : null;
+            if (ic && ic.error) return [...out, 'SPLIT: AREAS + INCOME FACILITY', `  Income Facility: ${ic.error}`];
+            const aCost = ap ? ap.spent + (ap.tCost || 0) : 0, iCost = ic ? ic.spent : 0, tot = aCost + iCost, gain = (ap ? ap.gain : 0) + (ic ? ic.gain : 0);
+            const dd = (x) => Number.isFinite(x) ? (x < 10 ? x.toFixed(1) : Math.round(x).toLocaleString()) + ' d' : '—';
+            return [...out, 'SPLIT: AREAS + INCOME FACILITY (combined)',
+                `Budget: areas ${fmt(aB)} · Income Facility ${fmt(iB)}${aB + iB > cap.available + 1e-9 ? ' (what-if: more than the capital you set)' : ''}`,
+                `  Total cost: ${fmt(tot)}${ap && ap.tCost ? ` (incl. ${fmt(ap.tCost)} of training turns)` : ''}`,
+                `  Daily profit once complete: +${fmt(gain)} credits/day${ap && ap.tDays ? ` (areas full after ${dd(ap.tDays)})` : ''}`,
+                `  % of cost per day: ${tot > 0 ? (gain / tot * 100).toFixed(3) + '%' : '—'} · earns cost back in ${gain > 0 ? dd(tot / gain) : '—'}`,
+                `  Not spent: ${fmt(Math.max(0, (ap ? ap.left : 0)) + (ic ? Math.max(0, iB - ic.spent) : 0))}`,
+                ...(notes.length ? ['', ...notes] : []), '', 'Profits are added; the Income Facility bonus also lifts the new workers\' income a little, which isn\'t counted.'];
+        }
         // One option (Turn Gen, Area): buy as many levels as the capital allows
         const plan = planSpend(opts, cap.available, opts.length === 1);
-        const ifc = use.cg && plan.rows.length && plan.gain > 0 && !plan.rows.some(r => /income\s*facilit/i.test(r.o.label)) ? incomeFacLines(slot, plan.spent, plan.gain, plan.p30) : [];
+        const ifc = use.cg && plan.rows.length && plan.gain > 0 && !plan.rows.some(r => /income\s*facilit/i.test(r.o.label)) ? incomeFacLines(slot, plan.spent, plan.gain, plan.p30, plan.tCost) : [];
         return [...out, ...planLines(plan, title), ...ifc, ...(notes.length ? ['', ...notes] : []),
             '', 'Each calculator assumes all capital goes here. Best Spend splits it.'];
     }
@@ -5403,7 +5613,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     ];
     function trSaved(slot) {
         const fac = (getFSlot(slot)?.items || []).find(i => /barracks/i.test(i.name) && i.value != null);
-        const bl = getSlot(slot)?.barracks ?? (fac ? fac.value : null);
+        // No Barracks on a scanned Facilities page: not built yet, so level 0 (since v4.2.3)
+        const bl = getSlot(slot)?.barracks ?? (fac ? fac.value : ((getFSlot(slot)?.items || []).some(i => i.kind !== 'area') ? 0 : null));
         const res = (n) => researchLevel(new RegExp(n, 'i'));
         // Best Hero cards: training bonus (+%) and barracks cost reduction (−%)
         const cards = GM_getValue('sa-cards', null)?.cards || [];
@@ -5793,7 +6004,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     function updSave(patch) { GM_setValue('sa-update', Object.assign(updLoad(), patch)); renderUpdateBar(); }
     function updFromServer(r) {
         if (!r || (!r.latestVersion && !r.minVersion)) return;
-        const cur = updLoad(), pre = r.preVersion && GM_getValue('sa-admin-copy', false) && GM_getValue('sa-update-channel', 'public') === 'pre';
+        // An admin copy on the Pre-release channel also uses the newest version its admin login reported (since v4.0.2), in case the
+        // status check doesn't send it (e.g. this game name isn't in ADMIN_GAME_NAMES)
+        const cur = updLoad(), onPre = GM_getValue('sa-admin-copy', false) && GM_getValue('sa-update-channel', 'public') === 'pre';
+        const preV = onPre ? [r.preVersion, cur.preKnown].filter(Boolean).sort((a, b) => verLess(a, b) ? 1 : -1)[0] : null, pre = !!preV;
+        if (pre) r = Object.assign({}, r, { preVersion: preV, preUrl: r.preUrl || PRE_URL });
         // Pre-release channel (since v4.0.0): admin copies can follow SharkBot-pre.user.js; everyone else follows the public file
         const latest = [r.latestVersion, pre ? r.preVersion : null, cur.gistVersion].filter(Boolean).sort((a, b) => verLess(a, b) ? 1 : -1)[0];
         updSave({ min: r.minVersion || cur.min, latest, url: safeUpdateUrl(pre ? r.preUrl : r.updateUrl), publicVersion: r.publicVersion || cur.publicVersion || null,
@@ -5820,6 +6035,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (!manual && last && Date.now() - new Date(last) < every) { try { await checkReg(false, every); } catch (e) {} return; }
         if (manual) { updMsg = 'Checking…'; renderUpdateBar(); }
         try { await checkReg(!!manual, manual ? 0 : every); } catch (e) {}
+        { const c = updLoad(); if (c.preKnown && GM_getValue('sa-admin-copy', false) && GM_getValue('sa-update-channel', 'public') === 'pre' && (!c.latest || verLess(c.latest, c.preKnown)))
+              updSave({ latest: c.preKnown, url: PRE_URL }); }   // admin pre-release channel (since v4.0.2)
         const gv = await fetchGistVersion();
         updGhFail = !gv;   // since v3.16.1: say so instead of "up to date"
         const cur = updLoad();
@@ -5846,6 +6063,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         try { renderUpdateBar(); } catch (e) {}
     }
     // Updates only ever open SharkBot's own GitHub file (since v3.38.10): an address from the server is used only if it's that repository
+    const PRE_URL = 'https://raw.githubusercontent.com/SharkyMakesScripts/SharkBot/main/SharkBot-pre.user.js';
     function safeUpdateUrl(u) { return /^https:\/\/raw\.githubusercontent\.com\/SharkyMakesScripts\/SharkBot\/[^?#\s]+\.user\.js$/.test(String(u || '')) ? u : UPDATE_URL; }
     function renderUpdateBar() {
         const bar = document.getElementById('sa-update-bar');
@@ -5854,6 +6072,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const url = u.preBlocked ? UPDATE_URL : safeUpdateUrl(u.url);
         // A new major or minor version (x.y.0) is strongly recommended (since v3.33.0); only major (x.0.0) versions are forced by the server
         const strong = avail && !need && (() => { const a = String(VERSION).split('.').map(Number), b = String(u.latest).split('.').map(Number); return (b[0] || 0) > (a[0] || 0) || (b[1] || 0) > (a[1] || 0); })();
+        const mn = document.getElementById('sa-mini');
+        if (mn) {
+            mn.classList.toggle('sa-upd', !!(need || avail)); mn.classList.toggle('sa-upd-strong', !!strong); mn.classList.toggle('sa-upd-need', !!need);
+            mn.title = need ? 'Update required: click to open SharkBot' : avail ? `SharkBot v${u.latest} is available: click to open` : 'Open SharkBot (drag to move)';
+        }
         if (!need && !avail && !updMsg) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
         bar.style.cssText = `display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:5px 10px; font-size:11px; border-bottom:1px solid var(--border);
             background:${need ? 'rgba(220,70,70,0.18)' : strong ? 'rgba(245,158,11,0.22)' : avail ? 'rgba(80,160,255,0.15)' : 'var(--inset)'}`;
@@ -6216,7 +6439,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     var unregArmed = false;
 
     // Admin: log in (checked by the Apps Script) and browse everyone's shared data
-    var adminPublic = null, adminPre = null, publicMsg = '', adminAutoTried = false, relockArmed = false, relockMsg = '', suggestMsg = '';
+    var setPublicArmed = false, adminPublic = null, adminPre = null, publicMsg = '', adminAutoTried = false, relockArmed = false, relockMsg = '', suggestMsg = '';
     var adminCreds = null, adminData = null, adminUsers = null, adminResetArmed = null, adminSelfNote = '', adminPullAt = null, adminPullMsg = '', adminPullTimer = null;
     function renderAdmin() {
         const view = document.getElementById('sa-admin-view');
@@ -6239,7 +6462,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 try {
                     const r = await gmPost(u, Object.assign({ action: 'admin', user: adminCreds.user, pass: adminCreds.pass, version: VERSION }, regIdentity()));
                     if (!r || !r.ok) throw new Error((r && r.error) || 'refused');
-                    adminData = r.players || []; adminDataAt = Date.now(); adminSelfNote = r.selfNote || ''; adminPullAt = r.pullAt || null; adminRequest = r.request || null; adminPublic = r.publicVersion || null; adminPre = r.preVersion || null; adminTemps = r.temps || [];
+                    adminData = r.players || []; adminDataAt = Date.now(); adminSelfNote = r.selfNote || ''; adminPullAt = r.pullAt || null; adminRequest = r.request || null; adminPublic = r.publicVersion || null; adminPre = r.preVersion || null; if (r.preVersion) updSave({ preKnown: r.preVersion }); adminTemps = r.temps || [];
                     if (r.config) allianceSave(r.config);
                     // The Apps Script accepts the admin's own copy
                     if (r.self && r.self.status === 'accepted')
@@ -6251,6 +6474,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                     setAdminIn(true);
                     applyLock(); renderAdmin(); renderShareSettings(); loadAdminUsers(); renderPlayers(); fetchOnline(true); fetchHolders(true);
                     adminSync();   // shared admin data (since v3.8.0)
+                    if (updLoad().preBlocked || regLoad().status === 'update') { updSave({ preBlocked: false }); checkReg(true).then(() => { try { applyLock(); } catch (e) {} }); }   // the server now knows this is an admin copy (since v4.0.3)
                 } catch (e) { adminCreds = null; msg.textContent = 'Login failed: ' + e.message; if (/wrong|password|refused/i.test(e.message)) GM_deleteValue('sa-admin-login'); }
             };
             view.querySelector('#sa-adm-login').addEventListener('click', go);
@@ -6312,6 +6536,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         view.querySelector('#sa-adm-refresh').addEventListener('click', adminRefresh);
         view.querySelector('#sa-adm-channel')?.addEventListener('change', (e) => { GM_setValue('sa-update-channel', e.target.value); checkUpdate(true); });
         view.querySelector('#sa-adm-setpublic')?.addEventListener('click', async () => {
+            if (!setPublicArmed) return; setPublicArmed = false;
             try { const r = await gmPost(shareUrl(), Object.assign({ action: 'setpublic', publicVersion: VERSION, user: adminCreds.user, pass: adminCreds.pass, version: VERSION }, regIdentity()));
                   if (r && r.ok) { adminPublic = r.publicVersion; publicMsg = `v${r.publicVersion} is now public: commit it as SharkBot.user.js too.`; } else publicMsg = 'Failed: ' + ((r && r.error) || 'no answer');
             } catch (e) { publicMsg = 'Failed: ' + e.message; }
@@ -6889,7 +7114,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     function viewMe() { return sbView ? sbView.player : (pageUsername() || GM_getValue('sa-username', '')); }
     // This tab's own game name (since v3.22.1): never one another tab (maybe on another account) saved, once this tab has seen its own
     var tabUsername;   // no initial value: pageUsername() may already have set it
-    function regIdentity() { return { install: installCode(), username: pageUsername() || tabUsername || GM_getValue('sa-username', ''), version: VERSION }; }
+    // platform (since v4.2.5): the Chrome extension build defines __SB_EXT; anything else is the Tampermonkey userscript
+    function regIdentity() { return { install: installCode(), username: pageUsername() || tabUsername || GM_getValue('sa-username', ''), version: VERSION, platform: typeof __SB_EXT !== 'undefined' ? 'chrome' : 'tampermonkey' }; }
     // An "update required" saved by an older SharkBot in another tab (they share storage) doesn't lock a copy that already
     // meets the server's minimum (since v3.20.1): this copy ignores it and asks the server itself, at most once a minute
     var staleCheckAt = 0;
@@ -7105,7 +7331,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const counts = {}; devs.forEach(d => counts[d.status] = (counts[d.status] || 0) + 1);
             return {
                 key, name: devs[0].username || '(no name)', devs, status, counts,
-                version: newest.version, lastCheck: latest('lastCheck'), agreed: latest('agreed'), share: (devs.find(d => d.share) || {}).share || '',
+                version: newest.version, platforms: Array.from(new Set(devs.map(d => d.platform || ''))), lastCheck: latest('lastCheck'), agreed: latest('agreed'), share: (devs.find(d => d.share) || {}).share || '',
                 requested: devs.map(d => d.requested).filter(Boolean).sort((a, b) => t(a) - t(b))[0] || null,
                 verified: devs.some(d => d.verified), mine: devs.some(d => d.install === installCode()),
                 canAccept: devs.some(d => d.status === 'pending' || d.status === 'denied'),
@@ -7141,6 +7367,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             ? ' · ' + Object.entries(g.counts).map(([s, n]) => `<span style="color:${col[s] || 'inherit'}">${n} ${s}</span>`).join(', ') : '');
         const accBtn = (attr, val, label = 'Accept') => `<button class="sa-btn" ${attr}="${escapeHtml(val)}" style="margin:0">${label}</button>`;
         const denyBtn = (attr, val, label = 'Deny') => `<button class="sa-btn sa-btn-danger" ${attr}="${escapeHtml(val)}" style="margin:0 0 0 4px">${label}</button>`;
+        // Platform (since v4.2.5): copies older than that don't report one
+        const platName = (p) => p === 'chrome' ? 'Chrome' : p === 'tampermonkey' ? 'Tampermonkey' : '<span style="color:var(--muted)" title="Copies older than v4.2.5 don\'t report a platform">unknown</span>';
         const rows = shown.map(g => {
             const open = !!adminUserOpen[g.key];
             const main = `<tr data-ugroup="${escapeHtml(g.key)}" style="cursor:pointer" title="Click to ${open ? 'hide' : 'show'} this player's devices">
@@ -7148,7 +7376,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 <td style="white-space:nowrap">${g.canAccept ? accBtn('data-gacc', g.key) : ''}${g.canDeny ? denyBtn('data-gdeny', g.key) : ''}</td>
                 <td>${devSummary(g)}</td>
                 <td>${online(g, g.mine && g.devs.find(d => d.install === installCode())?.status === 'accepted')}</td>
-                <td class="sa-num">${escapeHtml(g.version || '')}</td><td data-sort="${tsv(g.requested)}">${dt(g.requested)}</td>
+                <td class="sa-num">${escapeHtml(g.version || '')}</td><td>${g.platforms.map(platName).join(' + ')}</td><td data-sort="${tsv(g.requested)}">${dt(g.requested)}</td>
                 <td>${g.share === 'yes' ? 'yes' : g.share === 'no' ? '<span style="color:var(--muted)">no</span>' : '<span style="color:var(--muted)" title="Hasn\'t chosen yet">—</span>'}</td>
                 <td style="color:${col[g.status] || 'inherit'}">${escapeHtml(g.status)}</td>
                 <td data-sort="${tsv(g.lastCheck)}">${dt(g.lastCheck)}</td></tr>`;
@@ -7158,7 +7386,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 <td style="white-space:nowrap">${d.status === 'pending' || d.status === 'denied' ? accBtn('data-acc', d.install) : ''}${
                     d.status === 'pending' || d.status === 'accepted' ? denyBtn('data-deny', d.install) : ''}</td>
                 <td></td><td>${online(d, d.install === installCode())}</td>
-                <td class="sa-num">${escapeHtml(d.version || '')}</td><td data-sort="${tsv(d.requested)}">${dt(d.requested)}</td>
+                <td class="sa-num">${escapeHtml(d.version || '')}</td><td>${platName(d.platform || '')}</td><td data-sort="${tsv(d.requested)}">${dt(d.requested)}</td>
                 <td></td>
                 <td style="color:${col[d.status] || 'inherit'}">${escapeHtml(d.status)}${d.decided ? `<div style="font-size:9px; color:var(--muted)">${dt(d.decided)}</div>` : ''}</td>
                 <td data-sort="${tsv(d.lastCheck)}">${dt(d.lastCheck)}</td></tr>`).join('');
@@ -7170,7 +7398,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 <button class="sa-btn" id="sa-au-refresh" style="margin:0" title="Refresh">↻</button></div>
             ${list.error ? `<div class="sa-diff-neg" style="font-size:11px; margin-bottom:6px">${escapeHtml(list.error)}</div>` : ''}
             ${shown.length ? `<div style="overflow-x:auto"><table class="sa-unit-table sa-traps-table">
-                <thead><tr><th>Player</th><th></th><th>Devices</th><th>Online</th><th>Version</th><th>Requested</th><th title="Sharing choice of the account (since v3.20.0)">Shares</th><th>Status</th><th>Last check</th></tr></thead>
+                <thead><tr><th>Player</th><th></th><th>Devices</th><th>Online</th><th>Version</th><th title="Tampermonkey userscript or Chrome extension (since v4.2.5)">Platform</th><th>Requested</th><th title="Sharing choice of the account (since v3.20.0)">Shares</th><th>Status</th><th>Last check</th></tr></thead>
                 <tbody>${rows}</tbody></table></div>
                 <div class="sa-slot-meta" style="margin-top:4px">One row per player. A player's devices are the copies of SharkBot they registered (another browser, a reinstall):
                     click a row to see them. Accept / Deny on a player's row applies to all their devices; each device also has its own.</div>`
@@ -7233,6 +7461,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const nm = (x) => escapeHtml(String(x || '').trim());
         let ask = null;
         if (btn.id === 'sa-adm-clear') { const c = clearCandidates(); ask = { what: `Clear ${c.names.length} players (1-player alliances and players with no alliance) from Players and Alliances for every admin?`, arm: () => { clearArmed = true; } }; }
+        else if (btn.id === 'sa-adm-setpublic') ask = { what: `Make v${escapeHtml(VERSION)} the public version? Every player will then be allowed to run it (until now it's an admin-only pre-release). Commit it as SharkBot.user.js too.`, arm: () => { setPublicArmed = true; } };
         else if (btn.id === 'sa-adm-relock') ask = { what: 'Make every player type their SharkBot password again? Open copies lock within a minute (Remember me included); admin copies aren\'t affected.', arm: () => { relockArmed = true; } };
         else if (btn.id === 'sa-fl-reset') ask = { what: 'Delete ALL fleet history (every saved fleet, scan and maximum) for every admin? This can\'t be undone.', arm: () => { flResetArmed = true; } };
         else if (btn.id === 'sa-temp-del') ask = { what: `Delete the temp profile for ${nm(tempPick && tempPick.name)}?`, arm: () => { tempDelArmed = true; } };
@@ -7264,7 +7493,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // Re-check the lock as the game's top bar loads or changes account, and the status on its schedule
     setInterval(() => { foreignRegCheck(); const was = panel.classList.contains('sa-locked'); if (was !== isLocked()) applyLock(); }, 3000);
     // Your Profile → Investments window is a pop-up (no page change), so look for it every few seconds
-    setInterval(() => { try { checkProfileInvest(false); } catch (e) {} }, 4000);
+    setInterval(() => { try { checkProfileInvest(false); } catch (e) {} try { checkTrapTrack(); } catch (e) {} }, 4000);
     setInterval(() => { if (!sbView) checkUpdate(false, 15 * 60e3); }, 15 * 60e3);
     setInterval(() => { try { readGameOrder(); } catch (e) {} }, 3000);   // the game's planet order, also from a picker list opened later (since v3.19.0)   // every 15 minutes (since v3.14.1)
 
@@ -8255,6 +8484,257 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const perTick = base * (0.3 * Math.pow(food, 1.18) + 100) / 100 * (1 + (card ? card.value / 100 : 0)) * ((prod ?? 100) / 100);
         return { farmers, food, card, prod, base, perTick };
     }
+    // ---------- Passive income (since v4.1.0): free gains you can switch on ----------
+    // 1. An empty training slot with no professors training: put professors in it (free passive training, split by slots).
+    // 2. Gold Mines, Iron Mines or the Blast Furnace (steel) below 100% or off: set to 100% (Resource Gen, net of the furnace's iron
+    //    and coal use; energy and credit upkeep listed).
+    // 3. Food Factories off: switch on for more untrained every tick, so fewer turns go on untrained (turns valued at Credit Gen's
+    //    credits per turn on that planet).
+    function passiveChecks() {
+        const out = [], emp = GM_getValue('sa-empire', null);
+        const sell = (re) => { const m = marketRes(re); return m ? (m.sellPrice ?? m.buyPrice ?? null) : null; };
+        const keepS = (parseNumber(GM_getValue('sa-uv-split', '')) ?? 80) / 100;
+        planetIds().forEach(slot => {
+            const pn = shortName(slot), items = getFSlot(slot)?.items || [], fs = getFSlot(slot);
+            // 1. Training slots
+            const ep = emp && (emp.planets || []).find(p => p.slot === slot && p.train), q = trainQueue(slot);
+            const max = ep ? ep.train.max : null, used = ep ? ep.train.used : (q ? q.items.length : null);
+            if (q && used != null && (max == null ? used === 0 : used < max) && !q.items.some(x => /professor/i.test(x))) {
+                const pp = profsPerTurn(slot), sp = slavesPerTurn(slot), n = q.items.length, pr = sell(/professor/i), sl = sell(/slave|untrained/i);
+                const slavesIn = q.items.filter(x => /slave/i.test(x)).length;
+                const gainP = pp && pr != null ? pp.n / (n + 1) * 1440 * pr : null;
+                const lossS = sp && sl != null && slavesIn ? sp.n * 1440 * (slavesIn / n - slavesIn / (n + 1)) * sl * keepS : 0;
+                out.push({ pn, slot, what: `Put professors in the empty training slot${max != null ? ` (${used} of ${max} used)` : ''}`,
+                    value: gainP != null ? gainP - lossS : null, note: gainP == null ? 'needs the Barracks level (Train Units) and a professor market price' : `${fmt(pp.n / (n + 1) * 1440)} professors a day for free${lossS ? `, minus ${fmt(lossS)} from slaves sharing the slots` : ''}`,
+                    at: ep ? emp.savedAt : q.savedAt, from: ep ? 'Empire page' : q.from });
+            }
+            // 2. Mines and Blast Furnace below 100%
+            let rg = null; try { rg = rgModel(slot); } catch (e) {}
+            [['Gold Mines', /^gold\s*mines?$/i, 'goldWork', 'goldMines'], ['Iron Mines', /^iron\s*mines?$/i, 'ironWork', 'ironMines'], ['Blast Furnace (steel)', /blast\s*furnace/i, 'furnWork', 'furnace']].forEach(([label, re, wk, lk]) => {
+                const it = items.find(i => i.kind !== 'area' && re.test(cleanName(i.name))); if (!it || it.slider == null || it.slider >= 100 || !(it.value > 0)) return;
+                let value = null, note = 'fill Resource Gen to value it';
+                if (rg) { const p0 = rgProduction(rg.x), p1 = rgProduction(Object.assign({}, rg.x, { [wk]: 100 }));
+                    value = RG_RES.reduce((t, r) => t + (p1[r] - p0[r]) * 1440 * (rg.price(r) ?? 0), 0);
+                    note = RG_RES.filter(r => Math.abs(p1[r] - p0[r]) > 1e-9).map(r => `${p1[r] - p0[r] > 0 ? '+' : ''}${fmt((p1[r] - p0[r]) * 1440)} ${r.toLowerCase()}`).join(', ') + ' a day'; }
+                const up = it.maint ? [it.maint.energy != null ? fmt(it.maint.energy) + ' energy' : '', it.maint.credits ? fmt(it.maint.credits) + ' credits' : ''].filter(Boolean).join(', ') : '';
+                out.push({ pn, slot, what: `Set ${label} to 100% (now ${it.slider === 0 ? 'off' : it.slider + '%'})`, value, note: note + (up ? ` · upkeep now ${up} per tick` : ''), at: fs?.savedAt, from: 'Facilities' });
+            });
+            // 3. Food Factories off
+            const ff = items.find(i => /food\s*factor/i.test(cleanName(i.name)));
+            if (ff && ff.slider != null && ff.slider < 100 && (levelFrom(ff).value || 0) > 0) {
+                const um = untrainedModel(slot), L = levelFrom(ff).value;
+                const on = um.base * (0.3 * Math.pow(L, 1.18) + 100) / 100 * (1 + (um.card ? um.card.value / 100 : 0)) * ((um.prod ?? 100) / 100);
+                let value = null, note = '';
+                if (ff.slider === 0) {
+                    const extra = (on - um.perTick) * 1440, turns = on > 0 ? extra / on : 0;
+                    let cg = null; try { cg = cgModel(slot); } catch (e) {}
+                    value = cg && cg.perTurn ? turns * cg.perTurn : null;
+                    note = `+${fmt(extra)} untrained a day for free = ${fmt(turns)} fewer turns on untrained${cg ? ` (turns valued at ${fmt(cg.perTurn)} credits, Credit Gen)` : ' (fill Credit Gen to value the turns)'}`;
+                } else note = 'how a partial slider scales Food Factories isn\'t known yet, so no value';
+                out.push({ pn, slot, what: `Set Food Factories to 100% (now ${ff.slider === 0 ? 'off' : ff.slider + '%'})`, value, note, at: fs?.savedAt, from: 'Facilities' });
+            }
+        });
+        return out.sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity));
+    }
+    // ---------- TRAP tracker (since v4.2.0) ----------
+    // Reads an investment's public windows as you open them (Info, Top Holders, Trades and the Earning report) and keeps them
+    // on this computer only: nothing is sent. Earnings per day come straight from the game's own Earning report.
+    const TT_KEY = 'sa-trap-track';
+    function ttLoad() { return GM_getValue(TT_KEY, {}) || {}; }
+    const ttTxt = el => ((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
+    function ttFind(re, root) {
+        const out = [], w = document.createTreeWalker(root || document.body, NodeFilter.SHOW_TEXT);
+        for (let n; (n = w.nextNode());) { const p = n.parentElement; if (p && !p.closest('#' + PANEL_ID) && re.test(n.nodeValue.replace(/\s+/g, ' ').trim())) out.push(p); }
+        return out;
+    }
+    function ttFirstText(root) {
+        const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n; (n = w.nextNode());) { const t = n.nodeValue.replace(/\s+/g, ' ').trim(); if (t) return t; }
+        return '';
+    }
+    function ttNum(el) {
+        if (!el) return null;
+        for (const s of el.querySelectorAll('[title]')) { const v = parseGameNumber(s.getAttribute('title')); if (v != null) return v; }
+        const m = ttTxt(el).match(/(-?\d[\d.,]*)\s*([A-Za-z]{2,})?/);
+        if (!m) return null;
+        return (m[2] && parseGameNumber(m[1] + ' ' + m[2])) ?? parseGameNumber(m[1]);
+    }
+    const ttPct = el => { const m = ttTxt(el).match(/(-?[\d.,]+)\s*%/); return m ? parseFloat(m[1].replace(/,/g, '')) : null; };
+    // The row a label sits in: grow from the label until the box also holds the value
+    function ttRow(lab) { let r = lab; while (r.parentElement && ttTxt(r).replace(/[^\d]/g, '') === '' && ttTxt(r.parentElement).length < 140) r = r.parentElement; return r; }
+    function ttAfter(lab, re) { const r = ttRow(lab); return ttTxt(r).replace(re, '').trim(); }
+    function ttHeadTable(root, need) {
+        for (const t of root.querySelectorAll('table')) {
+            const rows = Array.from(t.querySelectorAll('tr'));
+            const hi = rows.findIndex(r => { const h = Array.from(r.children).map(c => ttTxt(c).toLowerCase()); return need.every(n => h.includes(n)); });
+            if (hi >= 0) return { rows, hi, head: Array.from(rows[hi].children).map(c => ttTxt(c).toLowerCase()) };
+        }
+        return null;
+    }
+    function ttAgoSec(s) {
+        const m = String(s).match(/(\d+)(?::(\d+))?\s*(second|minute|hour|day)/i);
+        if (!m) return null;
+        const unit = { second: 1, minute: 60, hour: 3600, day: 86400 }[m[3].toLowerCase()];
+        return +m[1] * unit + (m[2] ? +m[2] * unit / 60 : 0);
+    }
+    function readTrapWindow() {
+        const out = [];
+        for (const lab of ttFind(/^Market Cap:?$/i)) {
+            let win = lab;
+            while (win.parentElement && win.parentElement !== document.body && (/^owned by/i.test(ttFirstText(win)) || /^market cap/i.test(ttFirstText(win)))) win = win.parentElement;
+            const name = ttFirstText(win);
+            if (!name || name.length > 60 || /^owned by|^market cap/i.test(name)) continue;
+            const val = re => { const l = ttFind(re, win)[0]; return l ? ttRow(l) : null; };
+            const info = { savedAt: new Date().toISOString(), mcap: ttNum(val(/^Market Cap:?$/i)), price: ttNum(val(/^Share price:?$/i)) };
+            const own = ttFind(/^Owned by:?$/i, win)[0]; if (own) info.owner = ttAfter(own, /^Owned by:?/i);
+            const eq = val(/^Equity:/i); if (eq) info.equity = ttNum(eq);
+            const sh = val(/^Total Shares:/i); if (sh) info.shares = ttNum(sh);
+            const ci = val(/^Constant Interest:/i); if (ci) info.interestDay = ttPct(ci);
+            const rf = val(/^Refundable:/i); if (rf) info.refundable = ttNum(rf);
+            const hl = val(/^Hold limit:/i); if (hl) info.holdLimit = ttPct(hl);
+            const x = { name, info };
+            const h = ttHeadTable(win, ['shareholder', 'shares']);
+            if (h) {
+                const c = k => h.head.indexOf(k);
+                x.holders = h.rows.slice(h.hi + 1).map(r => { const td = Array.from(r.children); const n = ttTxt(td[c('shareholder')]);
+                    return n ? [n, ttNum(td[c('shares')]), c('stake') >= 0 ? ttPct(td[c('stake')]) : null, c('value') >= 0 ? ttNum(td[c('value')]) : null] : null; }).filter(Boolean);
+            }
+            const t = ttHeadTable(win, ['price', 'time']);
+            if (t) {
+                const pi = t.head.indexOf('price'), ti = t.head.indexOf('time');
+                x.trades = t.rows.slice(t.hi + 1).map(r => {
+                    const td = Array.from(r.children), m = ttTxt(td[0]).match(/^(.*?)\s*(<+|>+)\s*([\d.,]+)$/), ago = ttAgoSec(ttTxt(td[ti]));
+                    return m && ago != null ? { who: m[1], dir: m[2], qty: parseGameNumber(m[3]), price: ttNum(td[pi]), at: Date.now() - ago * 1000 } : null;
+                }).filter(Boolean);
+            }
+            out.push(x);
+        }
+        return out;
+    }
+    // TRAP manager (since v4.2.2): only open for the investment's manager; its shareholder list is the full one (Top Holders may be cut short)
+    function readTrapManager() {
+        const out = [];
+        for (const pop of document.querySelectorAll('investment-contol-popup, investment-control-popup')) {
+            const texts = [], w = document.createTreeWalker(pop, NodeFilter.SHOW_TEXT);
+            for (let n; (n = w.nextNode()) && texts.length < 3;) { const t = n.nodeValue.replace(/\s+/g, ' ').trim(); if (t) texts.push(t); }
+            const name = texts.find(t => !/^trap manager$/i.test(t));
+            const h = ttHeadTable(pop, ['shareholder', 'shares']);
+            if (!name || name.length > 60 || !h) continue;
+            const c = k => h.head.indexOf(k);
+            const items = h.rows.slice(h.hi + 1).map(r => { const td = Array.from(r.children), n = ttTxt(td[c('shareholder')]);
+                return n ? [n, ttNum(td[c('shares')]), c('stake') >= 0 ? ttPct(td[c('stake')]) : null, null] : null; }).filter(Boolean);
+            if (items.length) out.push({ name, full: items });
+        }
+        return out;
+    }
+    function readEarningReport() {
+        const out = [];
+        for (const lab of ttFind(/^.+\s+Earning report$/i)) {
+            const name = ttTxt(lab).replace(/\s+Earning report$/i, '').trim();
+            let box = lab; while (box.parentElement && !ttFind(/^Next payment/i, box).length) box = box.parentElement;
+            if (!box || box === document.body) continue;
+            const r = { savedAt: new Date().toISOString(), taxes: [] };
+            const pm = ttTxt(box).match(/every\s+(\d+)\s+ticks/i); r.period = pm ? +pm[1] : null;
+            for (const tr of box.querySelectorAll('tr')) {
+                const td = Array.from(tr.children); if (td.length < 2) continue;
+                const k = ttTxt(td[0]).toLowerCase().replace(/[:?]/g, '').trim(), last = td[td.length - 1];
+                if (k === 'equity') r.equity = ttNum(td[1]);
+                else if (k === 'constant interest') r.rate = ttPct(td[1]);
+                else if (k === 'interest earnings') r.interest = ttNum(td[1]);
+                else if (k === 'total') r.taxTotal = ttNum(last);
+                else if (/^refund available/.test(k)) r.refund = ttNum(td[1]);
+                else if (k === 'next payment') r.next = ttNum(td[1]);
+                else if (td.length >= 3 && k) r.taxes.push({ name: ttTxt(td[0]).replace(/[?]/g, '').trim(), pct: ttPct(td[1]), amt: ttNum(last) });
+            }
+            if (r.interest != null || r.taxes.length) out.push({ name, report: r });
+        }
+        return out;
+    }
+    let ttSig = '';
+    function checkTrapTrack() {
+        if (isLocked() || sbView) return;
+        const wins = readTrapWindow(), reps = readEarningReport(), mgr = readTrapManager();
+        if (!wins.length && !reps.length && !mgr.length) return;
+        const sig = JSON.stringify([wins.map(w => [w.name, Object.assign({}, w.info, { savedAt: 0 }), w.holders, (w.trades || []).map(t => [t.who, t.qty, t.price])]), reps.map(r => [r.name, Object.assign({}, r.report, { savedAt: 0 })]), mgr]);
+        if (sig === ttSig) return;
+        ttSig = sig;
+        const all = ttLoad();
+        const get = n => (all[n] = all[n] || { trades: [], holderHist: [] });
+        // Each list keeps its own history ('' = Top Holders, 'Full' = TRAP manager) so a short list never reads as holders leaving
+        const ttHolders = (d, list, k) => {
+            const hk = 'holderHist' + k, hist = d[hk] = d[hk] || [], last = hist[hist.length - 1], cur = list.map(h => [h[0], h[1]]);
+            if (!last || JSON.stringify(last.items) !== JSON.stringify(cur)) { hist.push({ at: new Date().toISOString(), items: cur }); if (hist.length > 100) hist.shift(); }
+            d['holders' + k] = { savedAt: new Date().toISOString(), items: list };
+        };
+        mgr.forEach(m => ttHolders(get(m.name), m.full, 'Full'));
+        wins.forEach(w => {
+            const d = get(w.name);
+            d.info = Object.assign({}, d.info || {}, Object.fromEntries(Object.entries(w.info).filter(([, v]) => v != null)));
+            if (w.holders && w.holders.length) ttHolders(d, w.holders, '');
+            (w.trades || []).forEach(t => {   // the same trade read again a little later: same player, amount and price within 3 minutes
+                if (!d.trades.some(o => o.who === t.who && o.qty === t.qty && o.dir === t.dir && Math.abs(o.price - t.price) <= Math.abs(t.price) * 1e-6 && Math.abs(o.at - t.at) < 180e3)) d.trades.push(t);
+            });
+            d.trades.sort((a, b) => b.at - a.at); if (d.trades.length > 500) d.trades.length = 500;
+        });
+        reps.forEach(r => { get(r.name).report = r.report; });
+        GM_setValue(TT_KEY, all);
+        try { if (document.querySelector(`#${PANEL_ID} .sa-pane[data-pane="trapwatch"].active`)) renderTrapTrack(); } catch (e) {}
+    }
+    function renderTrapTrack() {
+        const view = document.getElementById('sa-tt-view'); if (!view) return;
+        const all = ttLoad(), names = Object.keys(all);
+        if (!names.length) { view.innerHTML = '<div class="sa-empty">Nothing yet. In-game, open an investment and look at its Info, Top Holders and Trades tabs, then open its Earning report. SharkBot saves what each shows.</div>'; return; }
+        const seen = n => { const d = all[n]; return Math.max(...[d.info && d.info.savedAt, d.report && d.report.savedAt, d.holders && d.holders.savedAt].filter(Boolean).map(t => +new Date(t)), 0); };
+        names.sort((a, b) => seen(b) - seen(a));
+        let sel = GM_getValue('sa-tt-sel', ''); if (!all[sel]) sel = names[0];
+        const d = all[sel], i = d.info || {}, r = d.report, row = (k, v) => `<tr><td>${escapeHtml(k)}</td><td class="sa-num">${v}</td></tr>`, f = v => v == null ? '—' : escapeHtml(fmt(v));
+        let h = `<div style="display:flex; gap:6px; align-items:center; margin-bottom:6px"><select class="sa-select" id="sa-tt-sel">${names.map(n => `<option value="${escapeHtml(n)}" ${n === sel ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select>
+            <button class="sa-btn" id="sa-tt-forget" title="Delete everything saved for this investment">Forget</button></div>`;
+        if (r && r.period && r.interest != null) {
+            const perDay = 1440 / r.period, tax = r.taxTotal != null ? r.taxTotal : r.taxes.reduce((t, x) => t + (x.amt || 0), 0), net = r.interest - tax;
+            h += `<div class="sa-label">Earnings (from the Earning report, ${escapeHtml(agoText(r.savedAt))})</div>
+                <table class="sa-table"><thead><tr><th></th><th class="sa-num">Rate</th><th class="sa-num">Every ${r.period} ticks</th><th class="sa-num">Per day</th></tr></thead><tbody>
+                <tr><td>Interest</td><td class="sa-num">${r.rate != null ? r.rate + '%' : '—'}</td><td class="sa-num">${f(r.interest)}</td><td class="sa-num">${f(r.interest * perDay)}</td></tr>
+                ${r.taxes.map(x => `<tr><td>− ${escapeHtml(x.name)} tax</td><td class="sa-num">${x.pct != null ? x.pct + '%' : ''}</td><td class="sa-num">${f(x.amt)}</td><td class="sa-num">${f(x.amt != null ? x.amt * perDay : null)}</td></tr>`).join('')}
+                <tr><td><b>Net</b></td><td></td><td class="sa-num"><b>${f(net)}</b></td><td class="sa-num"><b>${f(net * perDay)}</b></td></tr></tbody></table>
+                <div style="font-size:10px; color:var(--muted); margin:3px 0 8px">Taxes take ${r.interest > 0 ? (100 * tax / r.interest).toFixed(1) : '—'}% of interest. ${r.equity ? `Net is ${(100 * net * perDay / r.equity).toFixed(4)}% of equity per day.` : ''} ${perDay.toFixed(2)} payments a day (1,440 ticks ÷ ${r.period}).${r.refund != null ? ` Refund available ${f(r.refund)}, next payment ${f(r.next)}.` : ''}</div>`;
+        } else h += '<div style="font-size:10px; color:var(--muted); margin-bottom:8px">Open this investment\'s Earning report for earnings per day.</div>';
+        if (d.info) {
+            const eps = i.equity != null && i.shares ? i.equity / i.shares : null;
+            h += `<div class="sa-label">Info (${escapeHtml(agoText(i.savedAt))})</div><table class="sa-table"><tbody>
+                ${i.owner ? row('Owned by', escapeHtml(i.owner)) : ''}${row('Share price', f(i.price))}${row('Market cap', f(i.mcap))}${row('Equity', f(i.equity))}${row('Total shares', f(i.shares))}
+                ${row('Equity per share', f(eps))}${eps && i.price ? row('Price ÷ equity per share', (i.price / eps).toFixed(2) + '×') : ''}
+                ${row('Constant interest', i.interestDay != null ? i.interestDay + '% a day' : '—')}${row('Hold limit', i.holdLimit != null ? i.holdLimit + '%' : '—')}${row('Refundable', f(i.refundable))}</tbody></table>`;
+        }
+        const full = !!d.holdersFull, H = full ? d.holdersFull : d.holders, hist = (full ? d.holderHistFull : d.holderHist) || [];
+        if (H) {
+            const prev = hist.length > 1 ? new Map(hist[hist.length - 2].items) : null, cur = new Set(H.items.map(x => x[0]));
+            const gone = prev ? Array.from(prev.keys()).filter(n => !cur.has(n)) : [];
+            h += `<div class="sa-label" style="margin-top:8px">${full ? `All ${H.items.length} shareholders (TRAP manager` : 'Top holders ('}, ${escapeHtml(agoText(H.savedAt))}${prev ? `; change since ${escapeHtml(agoText(hist[hist.length - 2].at))}` : ''})</div>
+                <table class="sa-table"><thead><tr><th>Shareholder</th><th class="sa-num">Shares</th><th class="sa-num">Stake</th><th class="sa-num">Value</th>${prev ? '<th class="sa-num">Change</th>' : ''}</tr></thead><tbody>
+                ${H.items.map(x => { const ch = prev ? (prev.has(x[0]) ? x[1] - prev.get(x[0]) : null) : undefined;
+                    return `<tr><td>${escapeHtml(x[0])}</td><td class="sa-num">${f(x[1])}</td><td class="sa-num">${x[2] != null ? x[2] + '%' : ''}</td><td class="sa-num">${f(x[3])}</td>${prev ? `<td class="sa-num">${ch === null ? 'new' : ch ? (ch > 0 ? '+' : '') + escapeHtml(fmt(ch)) : ''}</td>` : ''}</tr>`; }).join('')}
+                ${gone.map(n => `<tr><td>${escapeHtml(n)}</td><td class="sa-num" colspan="${prev ? 4 : 3}">left the list (had ${f(prev.get(n))})</td></tr>`).join('')}</tbody></table>`;
+        }
+        if (d.trades.length) {
+            h += `<div class="sa-label" style="margin-top:8px">Trades log (${d.trades.length} saved; times are estimates from "minutes ago"; price is per share)</div>
+                <table class="sa-table"><thead><tr><th>When</th><th>Player</th><th>Trade</th><th class="sa-num">Shares</th><th class="sa-num">Price</th><th class="sa-num">Total</th></tr></thead><tbody>
+                ${d.trades.slice(0, 60).map(t => `<tr><td>${escapeHtml(agoText(t.at))}</td><td>${escapeHtml(t.who)}</td><td style="color:${t.dir[0] === '<' ? 'var(--good, #8f8)' : 'var(--bad, #f88)'}">${t.dir[0] === '<' ? 'Buy' : 'Sell'}</td><td class="sa-num">${f(t.qty)}</td><td class="sa-num">${f(t.price)}</td><td class="sa-num">${f(t.qty != null && t.price != null ? t.qty * t.price : null)}</td></tr>`).join('')}</tbody></table>`;
+        }
+        view.innerHTML = h;
+        view.querySelector('#sa-tt-sel').addEventListener('change', e => { GM_setValue('sa-tt-sel', e.target.value); renderTrapTrack(); });
+        view.querySelector('#sa-tt-forget').addEventListener('click', () => { if (!confirm(`Delete everything saved for ${sel}?`)) return; const a = ttLoad(); delete a[sel]; GM_setValue(TT_KEY, a); ttSig = ''; renderTrapTrack(); });
+    }
+    function renderPassive() {
+        const view = document.getElementById('sa-passive-view'); if (!view) return;
+        const list = passiveChecks();
+        if (!list.length) { view.innerHTML = '<div class="sa-empty">Nothing to switch on: every training slot is used or has professors, and your mines, Blast Furnace and Food Factories are at 100%. (Open the Empire page and scan Facilities on each planet to keep this up to date.)</div>'; return; }
+        const total = list.reduce((t, x) => t + (x.value > 0 ? x.value : 0), 0);
+        view.innerHTML = `<div class="sa-recommend" style="margin-bottom:6px">${list.length} free change${list.length === 1 ? '' : 's'} · <b>+${escapeHtml(fmt(total))} credits/day</b> if you make all of them</div>
+            <table class="sa-table"><thead><tr><th>Planet</th><th>What to do</th><th class="sa-num">Credits/day</th><th>Details</th></tr></thead><tbody>${list.map(x => `<tr>
+                <td>${escapeHtml(x.pn)}</td><td>${escapeHtml(x.what)}</td><td class="sa-num">${x.value != null ? (x.value >= 0 ? '+' : '') + escapeHtml(fmt(x.value)) : '—'}</td>
+                <td style="font-size:10px; color:var(--muted)">${escapeHtml(x.note)}${x.at ? ` · ${escapeHtml(x.from)} ${escapeHtml(agoText(x.at))}` : ''}</td></tr>`).join('')}</tbody></table>`;
+    }
     function renderUnitValue() {
         const out = document.getElementById('sa-uv-result'), sel = document.getElementById('sa-uv-slot');
         if (!out) return;
@@ -8935,7 +9415,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (!ids.length) { out.textContent = 'Save at least one planet first (Facilities, Units, Inventory).'; out.classList.add('sa-warn'); return; }
         out.classList.remove('sa-warn');
         const notes = [];
-        const opts = [...ids.flatMap(id => spendOptions(id, { cg: true, rg: true, tick: true, area: true }, notes)),
+        const opts = [...ids.flatMap(id => spendOptions(id, { cg: true, rg: true, tick: true, area: true, income: true }, notes)),
                       ...researchOptions(notes, { cg: true, rg: true })];
         const cap = capitalFor({});
         const plan = planSpend(opts, cap.available);
@@ -8985,7 +9465,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const cs = ids.map(id => ({ id, c: incomeFacCompare(id, plan.spent) })), ok = cs.filter(x => !x.c.error).sort((a, b) => b.c.gain - a.c.gain);
             const pick = ok[0] || cs[0];
             H.push(`<div class="sa-label" style="margin:10px 0 4px">Compared with Income Facility${pick && !pick.c.error ? ' · ' + escapeHtml(shortName(pick.id)) : ''}</div>
-                <pre class="sa-recommend" style="margin:0; white-space:pre-wrap">${escapeHtml(incomeFacLines(pick.id, plan.spent, plan.gain, plan.p30).slice(2).join('\n'))}</pre>`);
+                <pre class="sa-recommend" style="margin:0; white-space:pre-wrap">${escapeHtml(incomeFacLines(pick.id, plan.spent, plan.gain, plan.p30, plan.tCost).slice(2).join('\n'))}</pre>`);
         }
         // Options and notes
         H.push(`<div class="sa-label" style="margin:10px 0 4px">Options looked at</div><div class="sa-slot-meta">${
@@ -11327,6 +11807,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             if (i.kind === 'area') { const full = Math.round(40000 * sumPowQuick(1, L, 1.7)), ak = p.slot + '|' + nm, cp = (memo.ac[ak] ?? (memo.ac[ak] = areaCardPct(p.slot, nm))) / 100; add(`${nm} (level ${fmt(L)})`, full * (1 - cp), null, full * cp, cp ? ` (−${+(cp * 100).toFixed(2)}% card)` : ''); }
             else if (/tick\s*generator/i.test(nm)) { const n = L, s25 = sumPowQuick(1, L - 1, 2.5), s13 = sumPowQuick(1, L - 1, 1.3), s15 = sumPowQuick(1, L - 1, 1.5);
                 add(`Tick Generator (level ${fmt(L)})`, 8e8 * n + 1.2e9 * s25, { Gold: n + 8 * s13, Iron: 3 * n + 10 * s15, Tritium: n + 10 * s13 }); }
+            else if (/income\s*facilit/i.test(nm)) { const c = ifCost(0, L); add(`Income Facility (level ${fmt(L)})`, c.credits, { Gold: c.gold }); }   // since v4.0.4
             else if (/barracks/i.test(nm)) {}
             else out.unknown.push(nm);
         });
@@ -12239,6 +12720,20 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 `<div class="sa-slot-meta" style="margin-top:4px">Iron and gold count at sell price for what you own and buy price for the rest.</div>`;
         },
     };
+    XC.incomefac = {   // since v4.0.4
+        fields: [['start', 'Starting level', () => ifLevel(trSlot())?.L ?? null, 'scan Facilities'],
+            ['end', 'Ending level', null, 'blank = start + 10']],
+        render: (v) => {
+            const S = Math.max(0, Math.round(v.start || 0)), E = v.end != null ? Math.round(v.end) : S + 10;
+            if (!(E > S)) return 'Ending level must be above the starting level.';
+            const c = ifCost(S, E), mc = matsInCredits({ Gold: c.gold }), total = c.credits + mc.value;
+            return xkv([['Levels', `${S.toLocaleString()} → ${E.toLocaleString()} (+${(E - S).toLocaleString()})`],
+                ['Bonus', `+${(ifBonus(S) * 100).toFixed(1)}% → +${(ifBonus(E) * 100).toFixed(1)}% credits per tick`],
+                ['Total cost (credits)', xf(c.credits)], ['Total gold', xf(c.gold)],
+                ['<b>Total in credits</b>', `<b>${xf(total)}</b>${mc.missing.length ? ` <span style="color:var(--muted)">(no market price: ${escapeHtml(mc.missing.join(', '))})</span>` : ''}`]]) +
+                `<div class="sa-slot-meta" style="margin-top:4px">Gold counts at sell price for what you own and buy price for the rest. Engineers and energy upkeep aren't counted.</div>`;
+        },
+    };
     // Invest Create (Tier I)
     XC.invcreate = {
         fields: [['credits', 'Credits put in', null, 'e.g. 20 Sx'], ['turns', 'Turns put in', null, 'e.g. 200,000'],
@@ -12430,7 +12925,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // Given formula (complete and from the game's players / Sharky) or Assumed (SharkBot's own model or a fill-in);
     // "More detail" = every input and where it came from, and each step; "Nerdy details" (inside) = exact formulas and edge cases.
     const HOW_RESULT = { storage: 'sa-ts-result', area: 'sa-ar-result', turns: 'sa-tn-result', training: 'sa-tr-result', rescalc: 'sa-rc-result',
-        energy: 'sa-en-result', productivity: 'sa-pr-result', factorycalc: 'sa-xc-factorycalc-result', printer: 'sa-xc-printer-result', barracks: 'sa-xc-barracks-result',
+        energy: 'sa-en-result', productivity: 'sa-pr-result', factorycalc: 'sa-xc-factorycalc-result', printer: 'sa-xc-printer-result', barracks: 'sa-xc-barracks-result', incomefac: 'sa-xc-incomefac-result',
         invcreate: 'sa-xc-invcreate-result', creditgen: 'sa-tg-result', resgen: 'sa-rg-result', unitvalue: 'sa-uv-result',
         optimizer: 'sa-opt-result', valueopt: 'sa-vo-result', trapcalc: 'sa-tc-view', attack: 'sa-xc-attack-result', assassin: 'sa-xc-assassin-result' };
     var howOpen = {};
@@ -12502,7 +12997,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         storage: ['facilities', 'brains'], area: ['facilities', 'research', 'cards', ...CAPITAL_SRC], turns: ['facilities', 'cards', ...CAPITAL_SRC],
         training: ['units', 'facilities', 'research', 'cards'], rescalc: ['research', 'units', 'facilities', 'cards', 'market', 'brains'],
         energy: ['facilities', 'research', 'cards', 'brains'], productivity: ['units', 'research', 'nation', 'colony', 'cards'],
-        factorycalc: ['units', 'facilities', 'research'], printer: ['print', ...CAPITAL_SRC], barracks: ['units', 'cards', 'market'], invcreate: ['central', 'cards'],
+        factorycalc: ['units', 'facilities', 'research'], printer: ['print', ...CAPITAL_SRC], barracks: ['units', 'cards', 'market'], incomefac: ['facilities', 'market'], invcreate: ['central', 'cards'],
         creditgen: ['units', 'facilities', 'research', 'colony', 'cards', 'central', ...CAPITAL_SRC], resgen: ['units', 'facilities', 'research', 'colony', 'cards', 'market'],
         unitvalue: ['units', 'facilities', 'colony', 'cards', 'market'],
         optimizer: ['units', 'facilities', 'research', 'colony', 'cards', 'central', ...CAPITAL_SRC], valueopt: ['units', 'facilities', 'research', 'colony', 'cards', 'central', 'market'],
@@ -12656,7 +13151,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const v = m.v, r = m.res, fac = 0.4 * Math.pow(v.incomeFac, 1.17) / 100, econ = 1 + 0.02 * v.economy, A = cgAssumptions();
             return { badge: 'given', uses: [['Galaxy fee', v.galaxyFee + '%', 'from your Bank → Central bank scan'], ['Productivity', v.productivity + '%', 'from your colony status']], important: `Credits per tick = (industrial × 8 + commercial × 30 × Economy + mine slaves × 35) × (1 + Income Facility) × productivity × work mode = <b>${hf(r.passive)}</b>; a turn spent printing gives ${hf(r.perTurn)} after the galaxy fee.`,
                 steps: [`Industrial: ${hf(v.industrial)} × 8 = ${hf(v.industrial * 8)}`, `Commercial: ${hf(v.commercial)} × 30 × Economy ${econ.toFixed(2)} (1 + 2% × ${v.economy}) = ${hf(v.commercial * 30 * econ)}`,
-                    `Mine slaves: ${hf(v.mineSlaves)} × 35 = ${hf(v.mineSlaves * 35)}`, `× (1 + Income Facility ${(fac * 100).toFixed(2)}%) [0.4 × ${hn(v.incomeFac)}^1.17 %] × productivity ${v.productivity}%${prodCard() ? ` × card +${prodCard().value}%` : ''}`,
+                    `Mine slaves: ${hf(v.mineSlaves)} × 35 = ${hf(v.mineSlaves * 35)}`, `× (1 + Income Facility ${(fac * 100).toFixed(2)}%) [0.4 × ${hn(v.incomeFac)}^1.17 %] × productivity ${v.productivity}%${prodCard() ? ` + card ${prodCard().value}%` : ''}`,
                     `Per tick (× work mode ${m.work}) = ${hf(r.passive)}; per day × ${A.ticksPerDay.toLocaleString()} ticks = ${hf(r.passiveDay)}`,
                     `Printing per turn = same without work mode × (1 − galaxy fee ${v.galaxyFee}%) = ${hf(r.perTurn)}; per print day × ${A.turnsPerDay.toLocaleString()} turns = ${hf(r.printDay)}`],
                 nerdy: ['Each worker group: base × WorkMode × (1 + 0.4·IncomeFac^1.17/100) × Productivity (commercial also × (1 + 0.02·Economy)). Printing: no work mode, × (1 − galaxy fee). ✓ Given.',
@@ -12747,7 +13242,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // At the top of every subtab with parts that open and close. Display only: nothing new is loaded.
     const EA_PANES = ['units', 'research', 'facilities', 'bank', 'trapcalc', 'cards', 'admin', 'adminusers', 'players', 'plist', 'fleets',
         // calculators: open or close the "How it's calculated" drop-downs (since v3.16.0)
-        'missions', 'admmissions', 'storage', 'area', 'turns', 'training', 'rescalc', 'energy', 'productivity', 'factorycalc', 'printer', 'barracks', 'invcreate', 'creditgen', 'resgen', 'unitvalue', 'optimizer', 'valueopt', 'attack', 'assassin'];
+        'missions', 'admmissions', 'storage', 'area', 'turns', 'training', 'rescalc', 'energy', 'productivity', 'factorycalc', 'printer', 'barracks', 'incomefac', 'invcreate', 'creditgen', 'resgen', 'unitvalue', 'optimizer', 'valueopt', 'attack', 'assassin'];
     function eaApply(name, open) {
         const root = document.querySelector(`#${PANEL_ID} .sa-pane[data-pane="${name}"]`);
         if (!root) return;
@@ -12925,7 +13420,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         'assassin|def:targeted unit 4': ['Fourth targeted unit.', 'Typed by you: from a spy report.'], 'assassin|def:assassin tech': ['Defender\'s assassin tech.', 'Typed by you, if you know it.'],
         'assassin|def:card %': ['Defender\'s card.', 'Typed by you, if you know it.'],
     };
-    const CALC_PANES = ['storage', 'area', 'turns', 'training', 'rescalc', 'energy', 'productivity', 'creditgen', 'resgen', 'unitvalue', 'optimizer', 'valueopt', 'trapcalc', 'factorycalc', 'printer', 'barracks', 'invcreate', 'attack', 'assassin'];
+    const CALC_PANES = ['storage', 'area', 'turns', 'training', 'rescalc', 'energy', 'productivity', 'creditgen', 'resgen', 'unitvalue', 'optimizer', 'valueopt', 'trapcalc', 'factorycalc', 'printer', 'barracks', 'incomefac', 'invcreate', 'attack', 'assassin'];
     function infoFor(pane, label, def) {
         const l = String(label || '').replace(/\s+/g, ' ').replace(/ⓘ/g, '').trim().toLowerCase(); if (!l) return null;
         const keys = [pane + '|' + (def ? 'def:' : '') + l, pane + '|' + l, pane + '|def:' + l, '*|' + l];
