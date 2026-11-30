@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.11
+// @version      4.2.12
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.11';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.12';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -3187,7 +3187,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     document.getElementById('sa-scan').title = 'Scan this page and save everything to the open planet\'s slot';
     document.getElementById('sa-copy').addEventListener('click', copyScan);
     document.getElementById('sa-lag').addEventListener('click', async (e) => {
-        const btn = e.currentTarget; if (LAG.on) { LAG.stop = true; return; }   // a second click ends the recording early (since v3.38.3)
+        const btn = e.currentTarget; if (LAG.on) { LAG.stop = true; return; }
+        // The browser only lets a click copy (since v4.2.12): a report that couldn't be copied by itself is copied by the next click
+        if (LAG.pending) { const t = LAG.pending; LAG.pending = null; try { await navigator.clipboard.writeText(t); btn.textContent = '✓ Lag report copied'; } catch (err) { btn.textContent = 'Copy failed: select the report below'; } __st(() => { btn.textContent = '⏱ Copy lag report'; }, 4000); return; }   // a second click ends the recording early (since v3.38.3)
         LAG.stop = false; LAG.on = true; LAG.tasks.clear(); LAG.runs = []; const longs = [], start = performance.now();
         let po = null; try { po = new PerformanceObserver(l => l.getEntries().forEach(x => longs.push({ t0: x.startTime, d: x.duration }))); po.observe({ type: 'longtask', buffered: false }); } catch (err) {}
         for (let s = 30; s > 0 && !LAG.stop; s--) { btn.textContent = `⏱ Recording… ${s} s · click to stop`; for (let q = 0; q < 10 && !LAG.stop; q++) await new Promise(r => __st(r, 100)); }
@@ -3207,9 +3209,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             `SharkBot's busiest work: ${ms(tasks.reduce((t, x) => t + x[1].total, 0))} in total (${(tasks.reduce((t, x) => t + x[1].total, 0) / (secs * 10)).toFixed(1)}% of the time)`,
             ...tasks.slice(0, 15).map(([l, x]) => `  ${ms(x.total)} · ${x.n}× · longest ${ms(x.max)} · ${l}`)];
         const txt = lines.join('\n');
-        try { await navigator.clipboard.writeText(txt); btn.textContent = '✓ Lag report copied'; }
-        catch (err) { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); btn.textContent = '✓ Lag report copied'; } catch (e2) { btn.textContent = 'Copy failed: it\'s below'; } ta.remove(); }
         const dump = document.getElementById('sa-dump'); if (dump) dump.textContent = txt;
+        try { await navigator.clipboard.writeText(txt); btn.textContent = '✓ Lag report copied'; }
+        catch (err) { LAG.pending = txt; btn.textContent = '⧉ Click to copy the lag report'; return; }   // kept until clicked
         __st(() => { btn.textContent = '⏱ Copy lag report'; }, 4000);
     });
 
@@ -4780,7 +4782,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // Euler–Maclaurin sum, accurate to far better than display precision at these levels.
     function sumPow(a, b, p) {
         if (b < a) return 0;
-        if (b - a <= 2e6) { let t = 0; for (let k = a; k <= b; k++) t += Math.pow(k, p); return t; }
+        if (b - a <= 2e6) return sumPowQuick(a, b, p);   // since v4.2.12 (was up to 2 million terms one by one)
         const F = (x) => Math.pow(x, p + 1) / (p + 1);
         return F(b) - F(a) + (Math.pow(a, p) + Math.pow(b, p)) / 2 + p / 12 * (Math.pow(b, p - 1) - Math.pow(a, p - 1));
     }
@@ -5191,11 +5193,28 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // Σ k^p, a..b inclusive; closed form for big spans or high levels (same method for a
     // given a, so differences between two calls are smooth)
     // Σ k^p for k = a…b without looping more than 1,000 times (since v3.38.5; the loop below ran up to 2 million steps per area)
+    // Since v4.2.12: levels 0–1,000 come from a running total worked out once per power, so every call is instant
+    // (new accounts start at level 0, and the planners call this tens of thousands of times)
+    const SUMPOW_PRE = new Map(), SUMPOW_N = 1000;
+    function sumPowPre(p) {
+        let pre = SUMPOW_PRE.get(p);
+        if (!pre) { pre = new Float64Array(SUMPOW_N + 2); for (let k = 0; k <= SUMPOW_N; k++) pre[k + 1] = pre[k] + Math.pow(k, p); SUMPOW_PRE.set(p, pre); }
+        return pre;   // pre[n] = Σ k^p for k = 0..n−1
+    }
     function sumPowQuick(a, b, p) {
         if (b < a) return 0;
-        const m = Math.min(b, a + 999); let t = 0; for (let k = a; k <= m; k++) t += Math.pow(k, p);
-        if (m === b) return t;
-        const A = m + 1, F = (x) => Math.pow(x, p + 1) / (p + 1);
+        let t = 0, A = a;
+        if (a >= 0 && a <= SUMPOW_N && Number.isInteger(a) && Number.isInteger(b)) {
+            const pre = sumPowPre(p), m = Math.min(b, SUMPOW_N);
+            t = pre[m + 1] - pre[a];
+            if (m === b) return t;
+            A = m + 1;
+        } else {
+            const m = Math.min(b, a + 999); for (let k = a; k <= m; k++) t += Math.pow(k, p);
+            if (m === b) return t;
+            A = m + 1;
+        }
+        const F = (x) => Math.pow(x, p + 1) / (p + 1);
         return t + F(b) - F(A) + (Math.pow(A, p) + Math.pow(b, p)) / 2 + p / 12 * (Math.pow(b, p - 1) - Math.pow(A, p - 1));
     }
     function sumPowFast(a, b, p) {
