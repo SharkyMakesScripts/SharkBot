@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.10
+// @version      4.2.11
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.10';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.11';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -2367,7 +2367,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 buy: r.buyPriceDisplay, sell: r.sellPriceDisplay }))
             .sort((a, b) => b.spread - a.spread).slice(0, 5);
         return [
-            `${m.resourceCount} resources · ${m.cardsFound} cards`,
+            `${m.resourceCount} resources${m.stillUnknown && m.stillUnknown.length ? ` · no price yet: ${m.stillUnknown.join(', ')}` : ''}`,
             'Widest BUY–SELL spreads:',
             ...spread.map(s => `  • ${s.name}: ${s.buy} / ${s.sell} (${(s.spread * 100).toFixed(1)}%)`),
         ].join('\n');
@@ -2774,7 +2774,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const info = await PAGES[pageKey].scan();
             lastScan = { page: pageKey, url: location.href,
                 timestamp: new Date().toISOString(), ...info };
-            dump.textContent = JSON.stringify(lastScan, null, 2);
+            lagSpan('after a scan: scan output', () => { dump.textContent = JSON.stringify(lastScan, null, 2); });
             if (pageKey === 'train-units') {
                 rec.textContent = summarizeTrainUnits(lastScan);
             } else if (pageKey === 'research') {
@@ -2783,7 +2783,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 rec.textContent = summarizeFacilities(lastScan);
             } else if (pageKey === 'market') {
                 rec.textContent = summarizeMarket(lastScan);
-                saveMarket(lastScan.market);
+                lagSpan('after a scan: save market', () => saveMarket(lastScan.market));
             } else if (pageKey === 'bank') {
                 const b = lastScan.bank, g = lastScan.galaxyFee;
                 const tr = lastScan.traps;
@@ -2816,14 +2816,10 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         status.textContent = 'scan complete · ' + new Date().toLocaleTimeString();
 
         // Refresh dependent tabs
-        renderSlots();
-        renderResearchSlots();
-        renderFacilitiesSlots();
-        renderMarket();
-        renderInventory();
-        updateTurns();
-        renderBank(); renderTraps();
-        renderTurnGen();
+        // Each part timed for the lag report (since v4.2.11; this runs after an await, which the report can't time by itself)
+        const S = (n, fn) => lagSpan('after a scan: ' + n, fn);
+        S('Units', renderSlots); S('Research', renderResearchSlots); S('Facilities', renderFacilitiesSlots); S('Market', renderMarket);
+        S('Inventory', renderInventory); S('turns', updateTurns); S('Bank', renderBank); S('TRAPs', renderTraps); S('Turn Gen', renderTurnGen);
     }
 
     async function copyScan() {
@@ -5535,7 +5531,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
 
     // Lines a calculator appends: what all capital could do there
-    function calcPlanBlock(slot, use, title, emptyMsg) {
+    function calcPlanBlock(slot, use, title, emptyMsg) { return lagSpan('All capital block: ' + (title || ''), () => calcPlanBlock0(slot, use, title, emptyMsg)); }
+    function calcPlanBlock0(slot, use, title, emptyMsg) {
         if (!sbReady) return [];
         const notes = [];
         const opts = spendOptions(slot, use, notes);
