@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.13
+// @version      4.2.14
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.13';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.14';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -512,6 +512,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             font-size: 22px; line-height: 1; cursor: pointer; background: #14161c; border: 2px solid #e8893a; box-shadow: 0 4px 12px rgba(0,0,0,.5);
             -webkit-user-select: none; user-select: none; }
         #sa-mini.on { display: flex; }
+        /* Shrunk to the logo (since v4.2.14): the update bar hides and a dot on the logo says an update is out (red = required) */
+        #${PANEL_ID}.collapsed #sa-update-bar { display: none !important; }
+        #sa-mini.sa-upd::after { content: ''; position: absolute; top: 0; right: 0; width: 11px; height: 11px; border-radius: 50%; background: #50a0ff; border: 2px solid #14161c; }
+        #sa-mini.sa-upd-strong::after { background: #f59e0b; }
+        #sa-mini.sa-upd-need::after { background: #dc4646; }
         #sa-mini:hover { transform: scale(1.08); }
         /* Resized or expanded: the panel has a set height and only the body scrolls */
         #${PANEL_ID}.sa-sized { display: flex; flex-direction: column; }
@@ -1719,7 +1724,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         panel.classList.toggle('collapsed', isCol);
         document.getElementById('sa-toggle').textContent = isCol ? '+' : '−';
         mini.classList.toggle('on', isCol);
-        if (isCol) miniPlace(); else { try { clampPanel(); } catch (e) {} }
+        if (isCol) { miniPlace(); try { renderUpdateBar(); } catch (e) {} } else { try { clampPanel(); } catch (e) {} }
         GM_setValue('sa-collapsed', isCol);
     }
     if (GM_getValue('sa-collapsed', false) && !sbEmbedded) setCollapsed(true);
@@ -6067,6 +6072,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const url = u.preBlocked ? UPDATE_URL : safeUpdateUrl(u.url);
         // A new major or minor version (x.y.0) is strongly recommended (since v3.33.0); only major (x.0.0) versions are forced by the server
         const strong = avail && !need && (() => { const a = String(VERSION).split('.').map(Number), b = String(u.latest).split('.').map(Number); return (b[0] || 0) > (a[0] || 0) || (b[1] || 0) > (a[1] || 0); })();
+        const mn = document.getElementById('sa-mini');
+        if (mn) {
+            mn.classList.toggle('sa-upd', !!(need || avail)); mn.classList.toggle('sa-upd-strong', !!strong); mn.classList.toggle('sa-upd-need', !!need);
+            mn.title = need ? 'Update required: click to open SharkBot' : avail ? `SharkBot v${u.latest} is available: click to open` : 'Open SharkBot (drag to move)';
+        }
         if (!need && !avail && !updMsg) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
         bar.style.cssText = `display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:5px 10px; font-size:11px; border-bottom:1px solid var(--border);
             background:${need ? 'rgba(220,70,70,0.18)' : strong ? 'rgba(245,158,11,0.22)' : avail ? 'rgba(80,160,255,0.15)' : 'var(--inset)'}`;
