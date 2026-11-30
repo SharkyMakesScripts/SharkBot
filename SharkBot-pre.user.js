@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.0
+// @version      4.2.3
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.0';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.3';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -3926,7 +3926,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         TG_FIELDS.forEach(f => {
             if (!f.from) return;
             const hit = src[f.from.kind].find(x => f.from.match.test(cleanName(x.name)) || f.from.match.test(x.name));
-            const lv = hit ? (f.from.kind === 'units' ? { value: hit.value, display: hit.display } : levelFrom(hit)) : null;
+            let lv = hit ? (f.from.kind === 'units' ? { value: hit.value, display: hit.display } : levelFrom(hit)) : null;
+            // Not on a page that was scanned: a new account has none yet, so it counts as 0 (since v4.2.3)
+            if (!hit && src[f.from.kind].length) lv = { value: 0, display: '0' };
             if (lv && lv.value != null) {
                 if (canSet(f.key)) {
                     data.values[f.key] = lv.display || String(lv.value);
@@ -4445,11 +4447,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // Saved value for a field on this planet (null if unknown)
     function rgSaved(slot, f) {
         if (f.from === 'colony') { const c = GM_getValue('sa-colony-' + slot, null); return c && c.productivity != null ? String(c.productivity) : null; }
-        if (f.from === 'slider') { const it = (getFSlot(slot)?.items || []).find(i => i.kind !== 'area' && f.match.test(cleanName(i.name))); return it && it.slider != null ? String(it.slider) : null; }
+        if (f.from === 'slider') { const all = getFSlot(slot)?.items || [], it = all.find(i => i.kind !== 'area' && f.match.test(cleanName(i.name)));
+            if (!it && all.some(i => i.kind !== 'area')) return '0';   // facility not built yet (since v4.2.3)
+            return it && it.slider != null ? String(it.slider) : null; }
         const list = f.from === 'units' ? (getSlot(slot)?.units || []).map(u => ({ name: u.name, v: u.countDisplay || u.count }))
             : f.from === 'facilities' ? (getFSlot(slot)?.items || []).filter(i => i.kind !== 'area').map(i => ({ name: i.name, v: i.valueDisplay || i.value }))
             : f.from === 'research' ? (getRSlot('A')?.items || []).map(i => { const lv = levelFrom(i); return { name: i.name, v: lv.value != null ? lv.value : (i.valueDisplay || i.value) }; }) : [];
         const hit = list.find(i => f.match.test(cleanName(i.name)) || f.match.test(String(i.name).trim()));
+        if (!hit && list.length) return '0';   // not on a scanned page: none yet (new account), so 0 (since v4.2.3)
         return hit && hit.v != null ? String(hit.v) : null;
     }
     // Turns per day from this planet's Tick Generator (TPM × 1,440)
@@ -5523,7 +5528,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     ];
     function trSaved(slot) {
         const fac = (getFSlot(slot)?.items || []).find(i => /barracks/i.test(i.name) && i.value != null);
-        const bl = getSlot(slot)?.barracks ?? (fac ? fac.value : null);
+        // No Barracks on a scanned Facilities page: not built yet, so level 0 (since v4.2.3)
+        const bl = getSlot(slot)?.barracks ?? (fac ? fac.value : ((getFSlot(slot)?.items || []).some(i => i.kind !== 'area') ? 0 : null));
         const res = (n) => researchLevel(new RegExp(n, 'i'));
         // Best Hero cards: training bonus (+%) and barracks cost reduction (−%)
         const cards = GM_getValue('sa-cards', null)?.cards || [];
@@ -8512,6 +8518,22 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         }
         return out;
     }
+    // TRAP manager (since v4.2.2): only open for the investment's manager; its shareholder list is the full one (Top Holders may be cut short)
+    function readTrapManager() {
+        const out = [];
+        for (const pop of document.querySelectorAll('investment-contol-popup, investment-control-popup')) {
+            const texts = [], w = document.createTreeWalker(pop, NodeFilter.SHOW_TEXT);
+            for (let n; (n = w.nextNode()) && texts.length < 3;) { const t = n.nodeValue.replace(/\s+/g, ' ').trim(); if (t) texts.push(t); }
+            const name = texts.find(t => !/^trap manager$/i.test(t));
+            const h = ttHeadTable(pop, ['shareholder', 'shares']);
+            if (!name || name.length > 60 || !h) continue;
+            const c = k => h.head.indexOf(k);
+            const items = h.rows.slice(h.hi + 1).map(r => { const td = Array.from(r.children), n = ttTxt(td[c('shareholder')]);
+                return n ? [n, ttNum(td[c('shares')]), c('stake') >= 0 ? ttPct(td[c('stake')]) : null, null] : null; }).filter(Boolean);
+            if (items.length) out.push({ name, full: items });
+        }
+        return out;
+    }
     function readEarningReport() {
         const out = [];
         for (const lab of ttFind(/^.+\s+Earning report$/i)) {
@@ -8538,21 +8560,24 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     let ttSig = '';
     function checkTrapTrack() {
         if (isLocked() || sbView) return;
-        const wins = readTrapWindow(), reps = readEarningReport();
-        if (!wins.length && !reps.length) return;
-        const sig = JSON.stringify([wins.map(w => [w.name, Object.assign({}, w.info, { savedAt: 0 }), w.holders, (w.trades || []).map(t => [t.who, t.qty, t.price])]), reps.map(r => [r.name, Object.assign({}, r.report, { savedAt: 0 })])]);
+        const wins = readTrapWindow(), reps = readEarningReport(), mgr = readTrapManager();
+        if (!wins.length && !reps.length && !mgr.length) return;
+        const sig = JSON.stringify([wins.map(w => [w.name, Object.assign({}, w.info, { savedAt: 0 }), w.holders, (w.trades || []).map(t => [t.who, t.qty, t.price])]), reps.map(r => [r.name, Object.assign({}, r.report, { savedAt: 0 })]), mgr]);
         if (sig === ttSig) return;
         ttSig = sig;
         const all = ttLoad();
         const get = n => (all[n] = all[n] || { trades: [], holderHist: [] });
+        // Each list keeps its own history ('' = Top Holders, 'Full' = TRAP manager) so a short list never reads as holders leaving
+        const ttHolders = (d, list, k) => {
+            const hk = 'holderHist' + k, hist = d[hk] = d[hk] || [], last = hist[hist.length - 1], cur = list.map(h => [h[0], h[1]]);
+            if (!last || JSON.stringify(last.items) !== JSON.stringify(cur)) { hist.push({ at: new Date().toISOString(), items: cur }); if (hist.length > 100) hist.shift(); }
+            d['holders' + k] = { savedAt: new Date().toISOString(), items: list };
+        };
+        mgr.forEach(m => ttHolders(get(m.name), m.full, 'Full'));
         wins.forEach(w => {
             const d = get(w.name);
             d.info = Object.assign({}, d.info || {}, Object.fromEntries(Object.entries(w.info).filter(([, v]) => v != null)));
-            if (w.holders && w.holders.length) {
-                const last = d.holderHist[d.holderHist.length - 1], cur = w.holders.map(h => [h[0], h[1]]);
-                if (!last || JSON.stringify(last.items) !== JSON.stringify(cur)) { d.holderHist.push({ at: new Date().toISOString(), items: cur }); if (d.holderHist.length > 100) d.holderHist.shift(); }
-                d.holders = { savedAt: new Date().toISOString(), items: w.holders };
-            }
+            if (w.holders && w.holders.length) ttHolders(d, w.holders, '');
             (w.trades || []).forEach(t => {   // the same trade read again a little later: same player, amount and price within 3 minutes
                 if (!d.trades.some(o => o.who === t.who && o.qty === t.qty && o.dir === t.dir && Math.abs(o.price - t.price) <= Math.abs(t.price) * 1e-6 && Math.abs(o.at - t.at) < 180e3)) d.trades.push(t);
             });
@@ -8588,19 +8613,20 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 ${row('Equity per share', f(eps))}${eps && i.price ? row('Price ÷ equity per share', (i.price / eps).toFixed(2) + '×') : ''}
                 ${row('Constant interest', i.interestDay != null ? i.interestDay + '% a day' : '—')}${row('Hold limit', i.holdLimit != null ? i.holdLimit + '%' : '—')}${row('Refundable', f(i.refundable))}</tbody></table>`;
         }
-        if (d.holders) {
-            const prev = d.holderHist.length > 1 ? new Map(d.holderHist[d.holderHist.length - 2].items) : null, cur = new Set(d.holders.items.map(x => x[0]));
+        const full = !!d.holdersFull, H = full ? d.holdersFull : d.holders, hist = (full ? d.holderHistFull : d.holderHist) || [];
+        if (H) {
+            const prev = hist.length > 1 ? new Map(hist[hist.length - 2].items) : null, cur = new Set(H.items.map(x => x[0]));
             const gone = prev ? Array.from(prev.keys()).filter(n => !cur.has(n)) : [];
-            h += `<div class="sa-label" style="margin-top:8px">Top holders (${escapeHtml(agoText(d.holders.savedAt))}${prev ? `; change since ${escapeHtml(agoText(d.holderHist[d.holderHist.length - 2].at))}` : ''})</div>
+            h += `<div class="sa-label" style="margin-top:8px">${full ? `All ${H.items.length} shareholders (TRAP manager` : 'Top holders ('}, ${escapeHtml(agoText(H.savedAt))}${prev ? `; change since ${escapeHtml(agoText(hist[hist.length - 2].at))}` : ''})</div>
                 <table class="sa-table"><thead><tr><th>Shareholder</th><th class="sa-num">Shares</th><th class="sa-num">Stake</th><th class="sa-num">Value</th>${prev ? '<th class="sa-num">Change</th>' : ''}</tr></thead><tbody>
-                ${d.holders.items.map(x => { const ch = prev ? (prev.has(x[0]) ? x[1] - prev.get(x[0]) : null) : undefined;
+                ${H.items.map(x => { const ch = prev ? (prev.has(x[0]) ? x[1] - prev.get(x[0]) : null) : undefined;
                     return `<tr><td>${escapeHtml(x[0])}</td><td class="sa-num">${f(x[1])}</td><td class="sa-num">${x[2] != null ? x[2] + '%' : ''}</td><td class="sa-num">${f(x[3])}</td>${prev ? `<td class="sa-num">${ch === null ? 'new' : ch ? (ch > 0 ? '+' : '') + escapeHtml(fmt(ch)) : ''}</td>` : ''}</tr>`; }).join('')}
                 ${gone.map(n => `<tr><td>${escapeHtml(n)}</td><td class="sa-num" colspan="${prev ? 4 : 3}">left the list (had ${f(prev.get(n))})</td></tr>`).join('')}</tbody></table>`;
         }
         if (d.trades.length) {
-            h += `<div class="sa-label" style="margin-top:8px">Trades log (${d.trades.length} saved; times are estimates from "minutes ago")</div>
-                <table class="sa-table"><thead><tr><th>When</th><th>Player</th><th></th><th class="sa-num">Shares</th><th class="sa-num">Price</th><th class="sa-num">Total</th></tr></thead><tbody>
-                ${d.trades.slice(0, 60).map(t => `<tr><td>${escapeHtml(agoText(t.at))}</td><td>${escapeHtml(t.who)}</td><td>${escapeHtml(t.dir)}</td><td class="sa-num">${f(t.qty)}</td><td class="sa-num">${f(t.price)}</td><td class="sa-num">${f(t.qty != null && t.price != null ? t.qty * t.price : null)}</td></tr>`).join('')}</tbody></table>`;
+            h += `<div class="sa-label" style="margin-top:8px">Trades log (${d.trades.length} saved; times are estimates from "minutes ago"; price is per share)</div>
+                <table class="sa-table"><thead><tr><th>When</th><th>Player</th><th>Trade</th><th class="sa-num">Shares</th><th class="sa-num">Price</th><th class="sa-num">Total</th></tr></thead><tbody>
+                ${d.trades.slice(0, 60).map(t => `<tr><td>${escapeHtml(agoText(t.at))}</td><td>${escapeHtml(t.who)}</td><td style="color:${t.dir[0] === '<' ? 'var(--good, #8f8)' : 'var(--bad, #f88)'}">${t.dir[0] === '<' ? 'Buy' : 'Sell'}</td><td class="sa-num">${f(t.qty)}</td><td class="sa-num">${f(t.price)}</td><td class="sa-num">${f(t.qty != null && t.price != null ? t.qty * t.price : null)}</td></tr>`).join('')}</tbody></table>`;
         }
         view.innerHTML = h;
         view.querySelector('#sa-tt-sel').addEventListener('change', e => { GM_setValue('sa-tt-sel', e.target.value); renderTrapTrack(); });
