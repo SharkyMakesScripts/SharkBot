@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.12
+// @version      4.2.13
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.12';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.13';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -3155,9 +3155,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (sc.brainBoost) GM_setValue('sa-brain-boost', sc.brainBoost);
         if (rc && (rc.brains || rc.diamonds || rc.ssb)) {
             const prev = bdCounts() || {};
+            // On the Research page itself, what it shows replaces the old counts (since v4.2.13), so a wrong count doesn't linger
+            const onR = !!(sc.research && sc.research.items && sc.research.items.length);
             GM_setValue('sa-bd-counts', { savedAt: new Date().toISOString(),
-                brains: rc.brains || prev.brains || null, diamonds: rc.diamonds || prev.diamonds || null,
-                ssb: rc.ssb || prev.ssb || null });
+                brains: rc.brains || (onR ? null : prev.brains) || null, diamonds: rc.diamonds || (onR ? null : prev.diamonds) || null,
+                ssb: rc.ssb || (onR ? null : prev.ssb) || null });
             saved.push('brains/diamonds/SSB');
         }
         // Bank, Central bank, galaxy fee and market are stored by the scan itself
@@ -5042,6 +5044,15 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             let el = null;
             try { el = document.evaluate(xp, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; } catch (e) {}
             if (!el) return;
+            // Since v4.2.13 the spot must show this kind's icon or name: event items (like presents) can sit in the same place
+            const re = bdKinds().find(x => x[0] === k)[2];
+            let ok = false;
+            for (let n = el, i = 0; n && i < 3 && !ok; i++, n = n.parentElement) {
+                if ((n.textContent || '').length > 120) break;
+                ok = Array.from(n.querySelectorAll('img')).concat(n.tagName === 'IMG' ? [n] : []).some(img => re.test(`${img.getAttribute('src') || ''} ${img.alt || ''} ${img.title || ''}`))
+                    || re.test(n.getAttribute('title') || '') || re.test((n.textContent || '').replace(/[\d.,\s]+/g, ' '));
+            }
+            if (!ok) return;
             const r = readAmountCell(el);
             if (r.value != null) { put(k, r.value, r.display, 'page'); return; }
             const m = (el.textContent || '').replace(/\s+/g, ' ').match(new RegExp(NUM));
