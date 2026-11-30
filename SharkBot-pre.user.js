@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.3
+// @version      4.2.4
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.3';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.4';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -3928,7 +3928,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const hit = src[f.from.kind].find(x => f.from.match.test(cleanName(x.name)) || f.from.match.test(x.name));
             let lv = hit ? (f.from.kind === 'units' ? { value: hit.value, display: hit.display } : levelFrom(hit)) : null;
             // Not on a page that was scanned: a new account has none yet, so it counts as 0 (since v4.2.3)
-            if (!hit && src[f.from.kind].length) lv = { value: 0, display: '0' };
+            const scanned = src[f.from.kind].length || (f.from.kind === 'units' ? !!getSlot(slot) : f.from.kind === 'facilities' ? !!getFSlot(slot) : !!getRSlot('A'));
+            if ((!hit || (lv && lv.value == null && f.from.kind === 'research')) && scanned) lv = { value: 0, display: '0' };
             if (lv && lv.value != null) {
                 if (canSet(f.key)) {
                     data.values[f.key] = lv.display || String(lv.value);
@@ -4454,7 +4455,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             : f.from === 'facilities' ? (getFSlot(slot)?.items || []).filter(i => i.kind !== 'area').map(i => ({ name: i.name, v: i.valueDisplay || i.value }))
             : f.from === 'research' ? (getRSlot('A')?.items || []).map(i => { const lv = levelFrom(i); return { name: i.name, v: lv.value != null ? lv.value : (i.valueDisplay || i.value) }; }) : [];
         const hit = list.find(i => f.match.test(cleanName(i.name)) || f.match.test(String(i.name).trim()));
-        if (!hit && list.length) return '0';   // not on a scanned page: none yet (new account), so 0 (since v4.2.3)
+        // Scanned but not listed, or listed with no level: none yet (new account), so 0 (since v4.2.3; an empty scanned page counts since v4.2.4)
+        const scanned = f.from === 'units' ? !!getSlot(slot) : f.from === 'facilities' ? !!getFSlot(slot) : f.from === 'research' ? !!getRSlot('A') : false;
+        if ((!hit || (hit.v == null && f.from === 'research')) && (list.length || scanned)) return '0';
         return hit && hit.v != null ? String(hit.v) : null;
     }
     // Turns per day from this planet's Tick Generator (TPM × 1,440)
