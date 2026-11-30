@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.1.2
+// @version      4.2.0
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.1.2';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.0';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -762,6 +762,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             <div class="sa-mtab" data-group="calculators">Calculators</div>
             <div class="sa-mtab" data-group="statements">Statements</div>
             <div class="sa-mtab" data-group="passive" title="Free income you can switch on with no effort">Passive income</div>
+            <div class="sa-mtab" data-group="trapwatch" title="An investment's earnings, holders and trades, from its windows in-game">TRAP tracker</div>
             <div class="sa-mtab" data-group="admin">Admin</div>
         </div>
         <div class="sa-tabs">
@@ -1318,6 +1319,13 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 </div>
                 <div id="sa-stcash-view"></div>
             </div>
+            <div class="sa-pane" data-pane="trapwatch">
+                <div class="sa-section">
+                    <div class="sa-label">TRAP tracker</div>
+                    <div style="font-size:10px; color:var(--muted); margin-bottom:6px">Open an investment in-game (Info, Top Holders, Trades) and its Earning report: SharkBot saves what each shows, on this computer only, and keeps a log of holder changes and trades. Nothing is sent.</div>
+                    <div id="sa-tt-view"></div>
+                </div>
+            </div>
             <div class="sa-pane" data-pane="passive">
                 <div class="sa-section">
                     <div class="sa-label">Passive income: free gains you can switch on</div>
@@ -1717,6 +1725,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         calculators: ['storage', 'area', 'turns', 'training', 'rescalc', 'energy', 'productivity', 'creditgen', 'resgen', 'unitvalue', 'optimizer', 'valueopt', 'trapcalc', 'factorycalc', 'printer', 'barracks', 'incomefac', 'invcreate', 'attack', 'assassin'],
         statements:  ['stbalance', 'stincome', 'stcash', 'stholder'],
         passive:     ['passive'],   // since v4.1.0
+        trapwatch:   ['trapwatch'], // since v4.2.0
         admin:       ['admin', 'adminusers', 'plist', 'players', 'viewer', 'fleets', 'admmissions'],
     };
     const groupOf = (tab) => Object.keys(TAB_GROUPS).find(g => TAB_GROUPS[g].includes(tab)) || 'general';
@@ -1987,6 +1996,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if ((name === 'bank' || name === 'investments') && typeof sbReady !== 'undefined' && sbReady) { try { renderBank(); fetchInvestments(false); } catch (e) {} }
         if (name === 'overview' && typeof sbReady !== 'undefined' && sbReady) { try { renderOverview(); } catch (e) {} }
         if (name === 'passive' && typeof sbReady !== 'undefined' && sbReady) { try { renderPassive(); } catch (e) {} }
+        if (name === 'trapwatch' && typeof sbReady !== 'undefined' && sbReady) { try { renderTrapTrack(); } catch (e) {} }
         if ((name === 'missions' || name === 'admmissions') && typeof sbReady !== 'undefined' && sbReady) { try { renderMissions(); } catch (e) {} }
         if (name === 'trapcalc' && typeof sbReady !== 'undefined' && sbReady) { try { renderTrapCalc(); fetchInvestments(false); fetchHolders(false); } catch (e) {} }
         if (group === 'statements' && typeof STMT_TABS !== 'undefined' && STMT_TABS) { try { renderStatements(); } catch (e) {} }
@@ -7384,7 +7394,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // Re-check the lock as the game's top bar loads or changes account, and the status on its schedule
     setInterval(() => { foreignRegCheck(); const was = panel.classList.contains('sa-locked'); if (was !== isLocked()) applyLock(); }, 3000);
     // Your Profile → Investments window is a pop-up (no page change), so look for it every few seconds
-    setInterval(() => { try { checkProfileInvest(false); } catch (e) {} }, 4000);
+    setInterval(() => { try { checkProfileInvest(false); } catch (e) {} try { checkTrapTrack(); } catch (e) {} }, 4000);
     setInterval(() => { if (!sbView) checkUpdate(false, 15 * 60e3); }, 15 * 60e3);
     setInterval(() => { try { readGameOrder(); } catch (e) {} }, 3000);   // the game's planet order, also from a picker list opened later (since v3.19.0)   // every 15 minutes (since v3.14.1)
 
@@ -8426,6 +8436,175 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             }
         });
         return out.sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity));
+    }
+    // ---------- TRAP tracker (since v4.2.0) ----------
+    // Reads an investment's public windows as you open them (Info, Top Holders, Trades and the Earning report) and keeps them
+    // on this computer only: nothing is sent. Earnings per day come straight from the game's own Earning report.
+    const TT_KEY = 'sa-trap-track';
+    function ttLoad() { return GM_getValue(TT_KEY, {}) || {}; }
+    const ttTxt = el => ((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
+    function ttFind(re, root) {
+        const out = [], w = document.createTreeWalker(root || document.body, NodeFilter.SHOW_TEXT);
+        for (let n; (n = w.nextNode());) { const p = n.parentElement; if (p && !p.closest('#' + PANEL_ID) && re.test(n.nodeValue.replace(/\s+/g, ' ').trim())) out.push(p); }
+        return out;
+    }
+    function ttFirstText(root) {
+        const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n; (n = w.nextNode());) { const t = n.nodeValue.replace(/\s+/g, ' ').trim(); if (t) return t; }
+        return '';
+    }
+    function ttNum(el) {
+        if (!el) return null;
+        for (const s of el.querySelectorAll('[title]')) { const v = parseGameNumber(s.getAttribute('title')); if (v != null) return v; }
+        const m = ttTxt(el).match(/(-?\d[\d.,]*)\s*([A-Za-z]{2,})?/);
+        if (!m) return null;
+        return (m[2] && parseGameNumber(m[1] + ' ' + m[2])) ?? parseGameNumber(m[1]);
+    }
+    const ttPct = el => { const m = ttTxt(el).match(/(-?[\d.,]+)\s*%/); return m ? parseFloat(m[1].replace(/,/g, '')) : null; };
+    // The row a label sits in: grow from the label until the box also holds the value
+    function ttRow(lab) { let r = lab; while (r.parentElement && ttTxt(r).replace(/[^\d]/g, '') === '' && ttTxt(r.parentElement).length < 140) r = r.parentElement; return r; }
+    function ttAfter(lab, re) { const r = ttRow(lab); return ttTxt(r).replace(re, '').trim(); }
+    function ttHeadTable(root, need) {
+        for (const t of root.querySelectorAll('table')) {
+            const rows = Array.from(t.querySelectorAll('tr'));
+            const hi = rows.findIndex(r => { const h = Array.from(r.children).map(c => ttTxt(c).toLowerCase()); return need.every(n => h.includes(n)); });
+            if (hi >= 0) return { rows, hi, head: Array.from(rows[hi].children).map(c => ttTxt(c).toLowerCase()) };
+        }
+        return null;
+    }
+    function ttAgoSec(s) {
+        const m = String(s).match(/(\d+)(?::(\d+))?\s*(second|minute|hour|day)/i);
+        if (!m) return null;
+        const unit = { second: 1, minute: 60, hour: 3600, day: 86400 }[m[3].toLowerCase()];
+        return +m[1] * unit + (m[2] ? +m[2] * unit / 60 : 0);
+    }
+    function readTrapWindow() {
+        const out = [];
+        for (const lab of ttFind(/^Market Cap:?$/i)) {
+            let win = lab;
+            while (win.parentElement && win.parentElement !== document.body && (/^owned by/i.test(ttFirstText(win)) || /^market cap/i.test(ttFirstText(win)))) win = win.parentElement;
+            const name = ttFirstText(win);
+            if (!name || name.length > 60 || /^owned by|^market cap/i.test(name)) continue;
+            const val = re => { const l = ttFind(re, win)[0]; return l ? ttRow(l) : null; };
+            const info = { savedAt: new Date().toISOString(), mcap: ttNum(val(/^Market Cap:?$/i)), price: ttNum(val(/^Share price:?$/i)) };
+            const own = ttFind(/^Owned by:?$/i, win)[0]; if (own) info.owner = ttAfter(own, /^Owned by:?/i);
+            const eq = val(/^Equity:/i); if (eq) info.equity = ttNum(eq);
+            const sh = val(/^Total Shares:/i); if (sh) info.shares = ttNum(sh);
+            const ci = val(/^Constant Interest:/i); if (ci) info.interestDay = ttPct(ci);
+            const rf = val(/^Refundable:/i); if (rf) info.refundable = ttNum(rf);
+            const hl = val(/^Hold limit:/i); if (hl) info.holdLimit = ttPct(hl);
+            const x = { name, info };
+            const h = ttHeadTable(win, ['shareholder', 'shares']);
+            if (h) {
+                const c = k => h.head.indexOf(k);
+                x.holders = h.rows.slice(h.hi + 1).map(r => { const td = Array.from(r.children); const n = ttTxt(td[c('shareholder')]);
+                    return n ? [n, ttNum(td[c('shares')]), c('stake') >= 0 ? ttPct(td[c('stake')]) : null, c('value') >= 0 ? ttNum(td[c('value')]) : null] : null; }).filter(Boolean);
+            }
+            const t = ttHeadTable(win, ['price', 'time']);
+            if (t) {
+                const pi = t.head.indexOf('price'), ti = t.head.indexOf('time');
+                x.trades = t.rows.slice(t.hi + 1).map(r => {
+                    const td = Array.from(r.children), m = ttTxt(td[0]).match(/^(.*?)\s*(<+|>+)\s*([\d.,]+)$/), ago = ttAgoSec(ttTxt(td[ti]));
+                    return m && ago != null ? { who: m[1], dir: m[2], qty: parseGameNumber(m[3]), price: ttNum(td[pi]), at: Date.now() - ago * 1000 } : null;
+                }).filter(Boolean);
+            }
+            out.push(x);
+        }
+        return out;
+    }
+    function readEarningReport() {
+        const out = [];
+        for (const lab of ttFind(/^.+\s+Earning report$/i)) {
+            const name = ttTxt(lab).replace(/\s+Earning report$/i, '').trim();
+            let box = lab; while (box.parentElement && !ttFind(/^Next payment/i, box).length) box = box.parentElement;
+            if (!box || box === document.body) continue;
+            const r = { savedAt: new Date().toISOString(), taxes: [] };
+            const pm = ttTxt(box).match(/every\s+(\d+)\s+ticks/i); r.period = pm ? +pm[1] : null;
+            for (const tr of box.querySelectorAll('tr')) {
+                const td = Array.from(tr.children); if (td.length < 2) continue;
+                const k = ttTxt(td[0]).toLowerCase().replace(/[:?]/g, '').trim(), last = td[td.length - 1];
+                if (k === 'equity') r.equity = ttNum(td[1]);
+                else if (k === 'constant interest') r.rate = ttPct(td[1]);
+                else if (k === 'interest earnings') r.interest = ttNum(td[1]);
+                else if (k === 'total') r.taxTotal = ttNum(last);
+                else if (/^refund available/.test(k)) r.refund = ttNum(td[1]);
+                else if (k === 'next payment') r.next = ttNum(td[1]);
+                else if (td.length >= 3 && k) r.taxes.push({ name: ttTxt(td[0]).replace(/[?]/g, '').trim(), pct: ttPct(td[1]), amt: ttNum(last) });
+            }
+            if (r.interest != null || r.taxes.length) out.push({ name, report: r });
+        }
+        return out;
+    }
+    let ttSig = '';
+    function checkTrapTrack() {
+        if (isLocked() || sbView) return;
+        const wins = readTrapWindow(), reps = readEarningReport();
+        if (!wins.length && !reps.length) return;
+        const sig = JSON.stringify([wins.map(w => [w.name, Object.assign({}, w.info, { savedAt: 0 }), w.holders, (w.trades || []).map(t => [t.who, t.qty, t.price])]), reps.map(r => [r.name, Object.assign({}, r.report, { savedAt: 0 })])]);
+        if (sig === ttSig) return;
+        ttSig = sig;
+        const all = ttLoad();
+        const get = n => (all[n] = all[n] || { trades: [], holderHist: [] });
+        wins.forEach(w => {
+            const d = get(w.name);
+            d.info = Object.assign({}, d.info || {}, Object.fromEntries(Object.entries(w.info).filter(([, v]) => v != null)));
+            if (w.holders && w.holders.length) {
+                const last = d.holderHist[d.holderHist.length - 1], cur = w.holders.map(h => [h[0], h[1]]);
+                if (!last || JSON.stringify(last.items) !== JSON.stringify(cur)) { d.holderHist.push({ at: new Date().toISOString(), items: cur }); if (d.holderHist.length > 100) d.holderHist.shift(); }
+                d.holders = { savedAt: new Date().toISOString(), items: w.holders };
+            }
+            (w.trades || []).forEach(t => {   // the same trade read again a little later: same player, amount and price within 3 minutes
+                if (!d.trades.some(o => o.who === t.who && o.qty === t.qty && o.dir === t.dir && Math.abs(o.price - t.price) <= Math.abs(t.price) * 1e-6 && Math.abs(o.at - t.at) < 180e3)) d.trades.push(t);
+            });
+            d.trades.sort((a, b) => b.at - a.at); if (d.trades.length > 500) d.trades.length = 500;
+        });
+        reps.forEach(r => { get(r.name).report = r.report; });
+        GM_setValue(TT_KEY, all);
+        try { if (document.querySelector(`#${PANEL_ID} .sa-pane[data-pane="trapwatch"].active`)) renderTrapTrack(); } catch (e) {}
+    }
+    function renderTrapTrack() {
+        const view = document.getElementById('sa-tt-view'); if (!view) return;
+        const all = ttLoad(), names = Object.keys(all);
+        if (!names.length) { view.innerHTML = '<div class="sa-empty">Nothing yet. In-game, open an investment and look at its Info, Top Holders and Trades tabs, then open its Earning report. SharkBot saves what each shows.</div>'; return; }
+        const seen = n => { const d = all[n]; return Math.max(...[d.info && d.info.savedAt, d.report && d.report.savedAt, d.holders && d.holders.savedAt].filter(Boolean).map(t => +new Date(t)), 0); };
+        names.sort((a, b) => seen(b) - seen(a));
+        let sel = GM_getValue('sa-tt-sel', ''); if (!all[sel]) sel = names[0];
+        const d = all[sel], i = d.info || {}, r = d.report, row = (k, v) => `<tr><td>${escapeHtml(k)}</td><td class="sa-num">${v}</td></tr>`, f = v => v == null ? '—' : escapeHtml(fmt(v));
+        let h = `<div style="display:flex; gap:6px; align-items:center; margin-bottom:6px"><select class="sa-select" id="sa-tt-sel">${names.map(n => `<option value="${escapeHtml(n)}" ${n === sel ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select>
+            <button class="sa-btn" id="sa-tt-forget" title="Delete everything saved for this investment">Forget</button></div>`;
+        if (r && r.period && r.interest != null) {
+            const perDay = 1440 / r.period, tax = r.taxTotal != null ? r.taxTotal : r.taxes.reduce((t, x) => t + (x.amt || 0), 0), net = r.interest - tax;
+            h += `<div class="sa-label">Earnings (from the Earning report, ${escapeHtml(agoText(r.savedAt))})</div>
+                <table class="sa-table"><thead><tr><th></th><th class="sa-num">Rate</th><th class="sa-num">Every ${r.period} ticks</th><th class="sa-num">Per day</th></tr></thead><tbody>
+                <tr><td>Interest</td><td class="sa-num">${r.rate != null ? r.rate + '%' : '—'}</td><td class="sa-num">${f(r.interest)}</td><td class="sa-num">${f(r.interest * perDay)}</td></tr>
+                ${r.taxes.map(x => `<tr><td>− ${escapeHtml(x.name)} tax</td><td class="sa-num">${x.pct != null ? x.pct + '%' : ''}</td><td class="sa-num">${f(x.amt)}</td><td class="sa-num">${f(x.amt != null ? x.amt * perDay : null)}</td></tr>`).join('')}
+                <tr><td><b>Net</b></td><td></td><td class="sa-num"><b>${f(net)}</b></td><td class="sa-num"><b>${f(net * perDay)}</b></td></tr></tbody></table>
+                <div style="font-size:10px; color:var(--muted); margin:3px 0 8px">Taxes take ${r.interest > 0 ? (100 * tax / r.interest).toFixed(1) : '—'}% of interest. ${r.equity ? `Net is ${(100 * net * perDay / r.equity).toFixed(4)}% of equity per day.` : ''} ${perDay.toFixed(2)} payments a day (1,440 ticks ÷ ${r.period}).${r.refund != null ? ` Refund available ${f(r.refund)}, next payment ${f(r.next)}.` : ''}</div>`;
+        } else h += '<div style="font-size:10px; color:var(--muted); margin-bottom:8px">Open this investment\'s Earning report for earnings per day.</div>';
+        if (d.info) {
+            const eps = i.equity != null && i.shares ? i.equity / i.shares : null;
+            h += `<div class="sa-label">Info (${escapeHtml(agoText(i.savedAt))})</div><table class="sa-table"><tbody>
+                ${i.owner ? row('Owned by', escapeHtml(i.owner)) : ''}${row('Share price', f(i.price))}${row('Market cap', f(i.mcap))}${row('Equity', f(i.equity))}${row('Total shares', f(i.shares))}
+                ${row('Equity per share', f(eps))}${eps && i.price ? row('Price ÷ equity per share', (i.price / eps).toFixed(2) + '×') : ''}
+                ${row('Constant interest', i.interestDay != null ? i.interestDay + '% a day' : '—')}${row('Hold limit', i.holdLimit != null ? i.holdLimit + '%' : '—')}${row('Refundable', f(i.refundable))}</tbody></table>`;
+        }
+        if (d.holders) {
+            const prev = d.holderHist.length > 1 ? new Map(d.holderHist[d.holderHist.length - 2].items) : null, cur = new Set(d.holders.items.map(x => x[0]));
+            const gone = prev ? Array.from(prev.keys()).filter(n => !cur.has(n)) : [];
+            h += `<div class="sa-label" style="margin-top:8px">Top holders (${escapeHtml(agoText(d.holders.savedAt))}${prev ? `; change since ${escapeHtml(agoText(d.holderHist[d.holderHist.length - 2].at))}` : ''})</div>
+                <table class="sa-table"><thead><tr><th>Shareholder</th><th class="sa-num">Shares</th><th class="sa-num">Stake</th><th class="sa-num">Value</th>${prev ? '<th class="sa-num">Change</th>' : ''}</tr></thead><tbody>
+                ${d.holders.items.map(x => { const ch = prev ? (prev.has(x[0]) ? x[1] - prev.get(x[0]) : null) : undefined;
+                    return `<tr><td>${escapeHtml(x[0])}</td><td class="sa-num">${f(x[1])}</td><td class="sa-num">${x[2] != null ? x[2] + '%' : ''}</td><td class="sa-num">${f(x[3])}</td>${prev ? `<td class="sa-num">${ch === null ? 'new' : ch ? (ch > 0 ? '+' : '') + escapeHtml(fmt(ch)) : ''}</td>` : ''}</tr>`; }).join('')}
+                ${gone.map(n => `<tr><td>${escapeHtml(n)}</td><td class="sa-num" colspan="${prev ? 4 : 3}">left the list (had ${f(prev.get(n))})</td></tr>`).join('')}</tbody></table>`;
+        }
+        if (d.trades.length) {
+            h += `<div class="sa-label" style="margin-top:8px">Trades log (${d.trades.length} saved; times are estimates from "minutes ago")</div>
+                <table class="sa-table"><thead><tr><th>When</th><th>Player</th><th></th><th class="sa-num">Shares</th><th class="sa-num">Price</th><th class="sa-num">Total</th></tr></thead><tbody>
+                ${d.trades.slice(0, 60).map(t => `<tr><td>${escapeHtml(agoText(t.at))}</td><td>${escapeHtml(t.who)}</td><td>${escapeHtml(t.dir)}</td><td class="sa-num">${f(t.qty)}</td><td class="sa-num">${f(t.price)}</td><td class="sa-num">${f(t.qty != null && t.price != null ? t.qty * t.price : null)}</td></tr>`).join('')}</tbody></table>`;
+        }
+        view.innerHTML = h;
+        view.querySelector('#sa-tt-sel').addEventListener('change', e => { GM_setValue('sa-tt-sel', e.target.value); renderTrapTrack(); });
+        view.querySelector('#sa-tt-forget').addEventListener('click', () => { if (!confirm(`Delete everything saved for ${sel}?`)) return; const a = ttLoad(); delete a[sel]; GM_setValue(TT_KEY, a); ttSig = ''; renderTrapTrack(); });
     }
     function renderPassive() {
         const view = document.getElementById('sa-passive-view'); if (!view) return;
