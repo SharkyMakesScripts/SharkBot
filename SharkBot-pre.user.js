@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.24
+// @version      4.2.26
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.24';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.26';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -8759,9 +8759,83 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             });
             d.trades.sort((a, b) => b.at - a.at); if (d.trades.length > 500) d.trades.length = 500;
         });
-        reps.forEach(r => { get(r.name).report = r.report; });
+        reps.forEach(r => {
+            const d = get(r.name), prev = d.report;
+            // Earned so far (since v4.2.25): each new report adds the previous report's net × the payments since it, so the total
+            // builds up between visits; it starts at the first report SharkBot saw
+            if (prev && prev.period && prev.interest != null && prev.savedAt) {
+                const tax = prev.taxTotal != null ? prev.taxTotal : (prev.taxes || []).reduce((t, x) => t + (x.amt || 0), 0);
+                const mins = (Date.now() - new Date(prev.savedAt).getTime()) / 60000;
+                if (mins > 0) d.earned = (d.earned || 0) + (prev.interest - tax) * mins / prev.period;
+            }
+            if (!d.earnedFrom) d.earnedFrom = r.report.savedAt;
+            d.report = r.report;
+        });
         GM_setValue(TT_KEY, all);
         try { if (document.querySelector(`#${PANEL_ID} .sa-pane[data-pane="trapwatch"].active`)) renderTrapTrack(); } catch (e) {}
+    }
+    // Investment steps (since v4.2.25): 1 Creation, 2 Break Even, 3 Profit, 4 Ending. Buying shares for X credits puts 0.90·X into equity,
+    // loses 0.09·X and adds 0.01·X to unpaid debt: the buyer starts 10% down. Credits lost = 10% of every Buy in the trades log.
+    function ttNetDay(r) {
+        if (!r || !r.period || r.interest == null) return null;
+        const tax = r.taxTotal != null ? r.taxTotal : (r.taxes || []).reduce((t, x) => t + (x.amt || 0), 0);
+        return (r.interest - tax) * 1440 / r.period;
+    }
+    function ttStepHtml(d) {
+        const f = v => v == null || !isFinite(v) ? '—' : escapeHtml(fmt(v)), days = x => !isFinite(x) || x == null ? '—' : x <= 0 ? 'now' : x < 10 ? x.toFixed(1) + ' d' : Math.round(x).toLocaleString() + ' d';
+        const buys = (d.trades || []).filter(t => t.dir && t.dir[0] === '<' && t.qty != null && t.price != null);
+        const bought = buys.reduce((t, x) => t + x.qty * x.price, 0), lost = bought * 0.10, earned = d.earned || 0, netDay = ttNetDay(d.report);
+        const auto = !d.report ? 'creation' : lost > 0 && earned < lost ? 'breakeven' : 'profit';
+        const step = d.step || auto, names = { creation: '1 · Creation', breakeven: '2 · Break Even', profit: '3 · Profit', ending: '4 · Ending' };
+        let h = `<div class="sa-label">Investment step</div><div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:4px">
+            <b style="color:var(--accent)">${names[step]}</b>
+            <select class="sa-select" id="sa-tt-step" style="width:auto" title="Worked out by SharkBot unless you pick one"><option value="">Auto (${names[auto]})</option>
+                ${Object.keys(names).map(k => `<option value="${k}" ${d.step === k ? 'selected' : ''}>${names[k]}</option>`).join('')}</select></div>`;
+        if (step === 'creation') h += '<div style="font-size:10px; color:var(--muted); margin-bottom:8px">Open the Earning report once earnings start, and Trades to log the buys.</div>';
+        else if (step === 'breakeven' || step === 'profit') {
+            const pct = lost > 0 ? Math.min(100, 100 * earned / lost) : 100;
+            h += `<table class="sa-table"><tbody>
+                <tr><td title="10% of every Buy in the trades log (0.09 lost + 0.01 to unpaid debt)">Credits lost on buys</td><td class="sa-num">${f(lost)} <span style="color:var(--muted)">(${buys.length} buys, ${f(bought)})</span></td></tr>
+                <tr><td title="Net earnings (interest − taxes) added up between Earning report visits">Earned so far${d.earnedFrom ? ` <span style="color:var(--muted)">since ${escapeHtml(new Date(d.earnedFrom).toLocaleDateString())}</span>` : ''}</td><td class="sa-num">${f(earned)} (${pct.toFixed(1)}%)</td></tr>
+                ${step === 'breakeven' ? `<tr><td>Days left at today's net</td><td class="sa-num">${netDay > 0 ? days((lost - earned) / netDay) : 'not earning'}</td></tr>` : ''}
+                </tbody></table><div style="font-size:10px; color:var(--muted); margin:3px 0 8px">Only buys SharkBot saw in Trades count; open Trades now and then to keep the log full.</div>`;
+        } else {
+            // Ending payout (since v4.2.26): a holder who sells gets their part of the latest equity (shares ÷ total shares × equity);
+            // share price doesn't matter and selling has no fee. Profit = that minus what they paid (buys seen in the trades log)
+            const newer = (a, b) => (a && a.savedAt ? +new Date(a.savedAt) : 0) >= (b && b.savedAt ? +new Date(b.savedAt) : 0);
+            const eqNow = d.report && d.report.equity != null && newer(d.report, d.info) ? d.report.equity : (d.info && d.info.equity) ?? (d.report && d.report.equity);
+            const tot = d.info && d.info.shares, H = d.holdersFull || d.holders;
+            if (!eqNow || !tot || !H) h += '<div style="font-size:10px; color:var(--muted); margin-bottom:8px">Open the investment\'s Info and Top Holders (or the TRAP manager) for the payout table.</div>';
+            else {
+                let sumPay = 0, sumShares = 0;
+                const rows = H.items.map(x => {
+                    const pay = eqNow * (x[1] || 0) / tot; sumPay += pay; sumShares += x[1] || 0;
+                    const paid = buys.filter(t => t.who === x[0]).reduce((t, b) => t + b.qty * b.price, 0);
+                    return `<tr><td>${escapeHtml(x[0])}</td><td class="sa-num">${f(x[1])}</td><td class="sa-num">${(100 * (x[1] || 0) / tot).toFixed(2)}%</td><td class="sa-num">${f(pay)}</td><td class="sa-num">${paid > 0 ? f(paid) : '—'}</td><td class="sa-num ${paid > 0 ? (pay >= paid ? 'sa-diff-pos' : 'sa-diff-neg') : ''}">${paid > 0 ? (pay >= paid ? '+' : '') + f(pay - paid) : '—'}</td></tr>`;
+                }).join('');
+                h += `<div style="font-size:11px; margin-bottom:4px">If every holder sells now, each gets their part of the equity (<b>${f(eqNow)}</b>, ${f(tot)} shares). No fee; share price doesn't count.</div>
+                    <table class="sa-table"><thead><tr><th>Holder</th><th class="sa-num">Shares</th><th class="sa-num">Stake</th><th class="sa-num">Gets</th><th class="sa-num" title="Buys seen in the trades log">Paid</th><th class="sa-num">Profit</th></tr></thead><tbody>${rows}
+                    <tr class="sa-stmt-total"><td>${d.holdersFull ? 'All holders' : 'Top holders shown'}</td><td class="sa-num">${f(sumShares)}</td><td class="sa-num">${(100 * sumShares / tot).toFixed(1)}%</td><td class="sa-num">${f(sumPay)}</td><td></td><td></td></tr></tbody></table>
+                    <div style="font-size:10px; color:var(--muted); margin:3px 0 8px">Later sellers lose nothing for selling later, except the interest they didn't have time to earn.${d.holdersFull ? '' : ' Open the TRAP manager for every holder.'}</div>`;
+            }
+        }
+        // Investor break-even: a buyer starts 10% down and earns their stake's share of the net
+        const eq = (d.info && d.info.equity) || (d.report && d.report.equity), sharesTot = d.info && d.info.shares;
+        if (netDay > 0 && eq > 0) {
+            const per = netDay / eq;   // net per credit of equity per day
+            h += `<div class="sa-label">Investor break-even</div><div style="font-size:11px; margin-bottom:4px">A new buyer gets 90% of what they pay as equity and earns it back in <b>${days(0.1 / (0.9 * per))}</b> at today's net (${(per * 100).toFixed(4)}% of equity a day).</div>`;
+            const H = d.holdersFull || d.holders;
+            if (H && sharesTot) {
+                const rows = H.items.map(x => {
+                    const paid = buys.filter(t => t.who === x[0]).reduce((t, b) => t + b.qty * b.price, 0);
+                    const myDay = netDay * (x[1] || 0) / sharesTot;
+                    return paid > 0 ? `<tr><td>${escapeHtml(x[0])}</td><td class="sa-num">${f(paid)}</td><td class="sa-num">${f(paid * 0.1)}</td><td class="sa-num">${f(myDay)}</td><td class="sa-num">${myDay > 0 ? days(paid * 0.1 / myDay) : '—'}</td></tr>` : '';
+                }).join('');
+                if (rows) h += `<table class="sa-table"><thead><tr><th>Holder</th><th class="sa-num" title="Buys seen in the trades log">Paid</th><th class="sa-num">Lost (10%)</th><th class="sa-num" title="Net per day × their shares ÷ total shares">Earns /day</th><th class="sa-num">Break-even</th></tr></thead><tbody>${rows}</tbody></table>`;
+            }
+            h += '<div style="margin-bottom:8px"></div>';
+        }
+        return h;
     }
     function renderTrapTrack() {
         const view = document.getElementById('sa-tt-view'); if (!view) return;
@@ -8777,6 +8851,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const d = all[sel], i = d.info || {}, r = d.report, row = (k, v) => `<tr><td>${escapeHtml(k)}</td><td class="sa-num">${v}</td></tr>`, f = v => v == null ? '—' : escapeHtml(fmt(v));
         let h = `<div style="display:flex; gap:6px; align-items:center; margin-bottom:6px"><select class="sa-select" id="sa-tt-sel">${names.map(n => `<option value="${escapeHtml(n)}" ${n === sel ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select>
             <button class="sa-btn" id="sa-tt-forget" title="Delete everything saved for this investment">Forget</button></div>`;
+        h += ttStepHtml(d);
         if (r && r.period && r.interest != null) {
             const perDay = 1440 / r.period, tax = r.taxTotal != null ? r.taxTotal : r.taxes.reduce((t, x) => t + (x.amt || 0), 0), net = r.interest - tax;
             h += `<div class="sa-label">Earnings (from the Earning report, ${escapeHtml(agoText(r.savedAt))})</div>
@@ -8810,6 +8885,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         }
         view.innerHTML = h;
         view.querySelector('#sa-tt-sel').addEventListener('change', e => { GM_setValue('sa-tt-sel', e.target.value); renderTrapTrack(); });
+        view.querySelector('#sa-tt-step')?.addEventListener('change', e => { const a = ttLoad(); if (a[sel]) { a[sel].step = e.target.value || null; GM_setValue(TT_KEY, a); } renderTrapTrack(); });
         view.querySelector('#sa-tt-forget').addEventListener('click', () => { if (!confirm(`Delete everything saved for ${sel}?`)) return; const a = ttLoad(); delete a[sel]; GM_setValue(TT_KEY, a); ttSig = ''; renderTrapTrack(); });
     }
     function renderPassive() {
