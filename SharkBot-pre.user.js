@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.33
+// @version      4.2.35
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.33';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.35';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -8841,18 +8841,73 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             return Object.assign(p, { calc, ov: e.eq != null ? e.eq : null, adj: e.adj || 0, eq, edited, lost: edited ? Math.max(0, eq) / 9 : 0.1 * p.b, known: p.b || p.s || edited });
         }).sort((a, b) => b.eq - a.eq || a.name.localeCompare(b.name));
     }
+    // Ledger layout (since v4.2.34, like Sharky's sheet): one column per holder (ALL first), then a dated history saved with
+    // 📸 Save snapshot. Interest and taxes are per day, split by each holder's share of the equity used.
+    // Present equity (since v4.2.35): the game's latest total equity split by each holder's part of the equity used, so it grows with interest
+    function ttEqNow(d) {
+        const newer = (a, b) => (a && a.savedAt ? +new Date(a.savedAt) : 0) >= (b && b.savedAt ? +new Date(b.savedAt) : 0);
+        return d.report && d.report.equity != null && newer(d.report, d.info) ? d.report.equity : (d.info && d.info.equity) ?? (d.report && d.report.equity) ?? null;
+    }
+    function ttPresent(d) {
+        const rows = ttHolderRows(d).filter(r => r.known && r.eq > 0), base = rows.reduce((t, x) => t + x.eq, 0), E = ttEqNow(d);
+        return rows.map(x => Object.assign(x, { now: E != null && base > 0 ? E * x.eq / base : x.eq }));
+    }
+    function ttLedgerHtml(d) {
+        const rows = ttPresent(d), f = v => v == null || !isFinite(v) ? '—' : escapeHtml(fmt(v));
+        const r = d.report, perDay = r && r.period ? 1440 / r.period : null, last = (d.snaps || [])[(d.snaps || []).length - 1];
+        const was = x => last && last.eq && last.eq[x.name] != null ? last.eq[x.name] : (last ? 0 : x.now);
+        const tax = r ? (r.taxTotal != null ? r.taxTotal : (r.taxes || []).reduce((t, x) => t + (x.amt || 0), 0)) : null;
+        const intDay = r && perDay && r.interest != null ? r.interest * perDay : null, taxDay = perDay && tax != null ? tax * perDay : null;
+        const tot = rows.reduce((t, x) => t + x.eq, 0), totNow = rows.reduce((t, x) => t + x.now, 0), totWas = rows.reduce((t, x) => t + was(x), 0);
+        const col = (label, all, fn, cls) => `<tr><th style="text-align:right; white-space:nowrap">${label}</th><td class="sa-num ${cls || ''}" style="font-weight:bold">${all}</td>${rows.map(x => `<td class="sa-num ${cls || ''}">${fn(x)}</td>`).join('')}</tr>`;
+        const share = x => tot > 0 ? x.eq / tot : 0;
+        let h = `<div class="sa-label" style="margin-top:8px">Holders (${rows.length})</div>
+            <div style="overflow-x:auto"><table class="sa-table" style="width:auto"><tbody>
+            <tr><th style="text-align:right">PLAYER</th><th style="text-align:right">ALL</th>${rows.map(x => `<th style="text-align:right; white-space:nowrap">${escapeHtml(x.name)}${x.edited ? ' ✎' : ''}</th>`).join('')}</tr>
+            ${col('INVESTED', f(totWas), x => f(was(x)))}
+            ${col('STAKE', tot > 0 ? '100.00%' : '—', x => (100 * share(x)).toFixed(2) + '%')}
+            ${col('INTEREST /day', f(intDay), x => intDay != null ? f(intDay * share(x)) : '—')}
+            ${col('TAXES /day', f(taxDay), x => taxDay != null ? f(taxDay * share(x)) : '—')}
+            ${col('REAL INT /day', intDay != null && taxDay != null ? f(intDay - taxDay) : '—', x => intDay != null && taxDay != null ? f((intDay - taxDay) * share(x)) : '—', 'sa-diff-pos')}
+            <tr><td colspan="${rows.length + 2}" style="height:6px"></td></tr>
+            ${col('NEW', f(totNow), x => f(x.now), 'sa-ledger-new')}
+            ${col('CHANGE', f(totNow - totWas), x => f(x.now - was(x)))}
+            ${col('TAX', f(0), () => f(0))}
+            ${col('REAL CHANGE', f(totNow - totWas), x => f(x.now - was(x)))}
+            ${col('ADJUSTED', f(totWas + (totNow - totWas)), x => f(was(x) + (x.now - was(x))), 'sa-ledger-new')}
+            </tbody></table></div>
+            <div style="font-size:10px; color:var(--muted); margin:3px 0 6px">Invested = each holder's equity at the last snapshot${last ? ` (${escapeHtml(new Date(last.at).toLocaleString())})` : ' (no snapshot yet, so today\'s)'}. New = their equity now: the game's total equity split by their part (90% bought − sold, or your edit). Change = New − Invested; Tax = 0 (no manager fees); Adjusted = Invested + Real change. Interest and taxes from the Earning report${r ? `, ${escapeHtml(agoText(r.savedAt))}` : ' (open it)'}.</div>`;
+        // History
+        const snaps = d.snaps || [], names = Array.from(new Set(rows.map(x => x.name).concat(...snaps.map(sn => Object.keys(sn.eq || {})))));
+        h += `<div style="display:flex; gap:8px; align-items:center; margin-top:6px"><div class="sa-label" style="margin:0">History (${snaps.length})</div>
+            <button class="sa-btn" id="sa-tt-snap" style="margin:0" title="Add a row: today's interest rate, interest, total and each holder's equity">📸 Save snapshot</button></div>`;
+        if (snaps.length) {
+            h += `<div style="overflow-x:auto"><table class="sa-table" style="width:auto"><thead><tr><th class="sa-num">Interest rate</th><th class="sa-num">Total interest</th><th>Date</th><th>Time</th><th class="sa-num">Sum</th>
+                ${names.map(n => `<th class="sa-num" style="white-space:nowrap">${escapeHtml(n)}</th>`).join('')}<th></th></tr></thead><tbody>
+                ${snaps.slice().reverse().map((sn, i) => { const dt = new Date(sn.at);
+                    return `<tr><td class="sa-num">${sn.rate != null ? sn.rate.toFixed(2) + '%' : '—'}</td><td class="sa-num">${f(sn.interest)}</td><td>${escapeHtml(dt.toLocaleDateString())}</td><td>${escapeHtml(dt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</td><td class="sa-num">${f(sn.sum)}</td>
+                    ${names.map(n => `<td class="sa-num">${sn.eq && sn.eq[n] != null ? f(sn.eq[n]) : ''}</td>`).join('')}<td><button class="sa-btn sa-tt-snapdel" data-i="${snaps.length - 1 - i}" style="margin:0" title="Delete this row">✕</button></td></tr>`; }).join('')}
+                </tbody></table></div>`;
+        } else h += '<div style="font-size:10px; color:var(--muted)">No snapshots yet.</div>';
+        return h + '<div style="margin-bottom:8px"></div>';
+    }
+    function ttSnapNow(d) {
+        const rows = ttPresent(d), r = d.report, perDay = r && r.period ? 1440 / r.period : null;
+        const sum = rows.reduce((t, x) => t + x.now, 0), interest = r && perDay && r.interest != null ? r.interest * perDay : null;
+        return { at: new Date().toISOString(), sum, interest, rate: interest != null && sum > 0 ? 100 * interest / sum : null, eq: Object.fromEntries(rows.map(x => [x.name, x.now])) };
+    }
     function ttHoldersEditHtml(d) {
         const rows = ttHolderRows(d), f = v => v == null || !isFinite(v) ? '—' : escapeHtml(fmt(v));
         if (!rows.length) return '';
         const tot = rows.reduce((t, r) => t + (r.known ? r.eq : 0), 0);
-        return `<div class="sa-label" style="margin-top:8px">All holders (${rows.length}) · equity you can edit</div>
+        return `<details class="sa-dd" style="margin-top:6px"><summary><span class="sa-dd-name">✎ Edit holders' equity (${rows.length} holders)</span></summary>
             <div style="font-size:10px; color:var(--muted); margin-bottom:4px">Equity = 90% of what they bought − what they sold (trades log). Type an <b>equity</b> to replace it, or a <b>+ / −</b> amount to add or take off (e.g. <code>5 Qi</code>, <code>-2.5 Qi</code>). Clear a box to undo. Used in every table here.</div>
             <div style="overflow-x:auto"><table class="sa-table"><thead><tr><th>Player</th><th class="sa-num" title="From the TRAP manager or Top Holders">Shares</th><th class="sa-num" title="Shares bought − sold in the trades log (since v4.2.32)">Shares (trades)</th><th class="sa-num">Bought</th><th class="sa-num">Sold</th><th class="sa-num">From trades</th><th>Equity</th><th>+ / −</th><th class="sa-num">Equity used</th></tr></thead><tbody>
             ${rows.map(r => `<tr><td>${escapeHtml(r.name)}</td><td class="sa-num">${f(r.shares)}</td><td class="sa-num">${r.bq || r.sq ? f(r.bq - r.sq) : '—'}</td><td class="sa-num">${r.b ? f(r.b) : '—'}</td><td class="sa-num">${r.s ? f(r.s) : '—'}</td><td class="sa-num">${r.b || r.s ? f(r.calc) : '—'}</td>
                 <td><input class="sa-tt-ed" data-who="${escapeHtml(r.name)}" data-k="eq" value="${r.ov != null ? escapeHtml(fmt(r.ov)) : ''}" placeholder="auto" style="width:80px" /></td>
                 <td><input class="sa-tt-ed" data-who="${escapeHtml(r.name)}" data-k="adj" value="${r.adj ? escapeHtml((r.adj > 0 ? '+' : '') + fmt(r.adj)) : ''}" placeholder="0" style="width:80px" /></td>
                 <td class="sa-num"><b>${r.known ? f(r.eq) : '—'}</b>${r.edited ? ' <span style="color:var(--accent)" title="Edited by you">✎</span>' : ''}</td></tr>`).join('')}
-            <tr class="sa-stmt-total"><td>Total</td><td class="sa-num">${f(rows.reduce((t, r) => t + (r.shares || 0), 0))}${d.info && d.info.shares != null ? ` <span style="color:var(--muted)">of ${f(d.info.shares)}</span>` : ''}</td><td class="sa-num"><b>${f(rows.reduce((t, r) => t + r.bq - r.sq, 0))}</b></td><td colspan="5"></td><td class="sa-num"><b>${f(tot)}</b></td></tr></tbody></table></div>`;
+            <tr class="sa-stmt-total"><td>Total</td><td class="sa-num">${f(rows.reduce((t, r) => t + (r.shares || 0), 0))}${d.info && d.info.shares != null ? ` <span style="color:var(--muted)">of ${f(d.info.shares)}</span>` : ''}</td><td class="sa-num"><b>${f(rows.reduce((t, r) => t + r.bq - r.sq, 0))}</b></td><td colspan="5"></td><td class="sa-num"><b>${f(tot)}</b></td></tr></tbody></table></div></details>`;
     }
     function ttStepHtml(d) {
         const f = v => v == null || !isFinite(v) ? '—' : escapeHtml(fmt(v)), days = x => !isFinite(x) || x == null ? '—' : x <= 0 ? 'now' : x < 10 ? x.toFixed(1) + ' d' : Math.round(x).toLocaleString() + ' d';
@@ -8929,7 +8984,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             <button class="sa-btn" id="sa-tt-send" title="Send this investment's tracker (earnings, holders, trades, your edits) to Sharky's server; it keeps your last 3 sends">⇪ Send to server</button>
             <button class="sa-btn" id="sa-tt-unsend" title="Delete the copies of this investment you sent from Sharky's server (your tracker here stays)">🗑 Delete my sent copies</button></div>
             ${ttMsg ? `<div style="font-size:10px; color:var(--accent); margin-bottom:6px">${escapeHtml(ttMsg)}</div>` : ''}`;
-        h += ttStepHtml(d) + ttHoldersEditHtml(d);
+        h += ttStepHtml(d);
         if (r && r.period && r.interest != null) {
             const perDay = 1440 / r.period, tax = r.taxTotal != null ? r.taxTotal : r.taxes.reduce((t, x) => t + (x.amt || 0), 0), net = r.interest - tax;
             h += `<div class="sa-label">Earnings (from the Earning report, ${escapeHtml(agoText(r.savedAt))})</div>
@@ -8946,16 +9001,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 ${row('Equity per share', f(eps))}${eps && i.price ? row('Price ÷ equity per share', (i.price / eps).toFixed(2) + '×') : ''}
                 ${row('Constant interest', i.interestDay != null ? i.interestDay + '% a day' : '—')}${row('Hold limit', i.holdLimit != null ? i.holdLimit + '%' : '—')}${row('Refundable', f(i.refundable))}</tbody></table>`;
         }
-        const full = !!d.holdersFull, H = full ? d.holdersFull : d.holders, hist = (full ? d.holderHistFull : d.holderHist) || [];
-        if (H) {
-            const prev = hist.length > 1 ? new Map(hist[hist.length - 2].items) : null, cur = new Set(H.items.map(x => x[0]));
-            const gone = prev ? Array.from(prev.keys()).filter(n => !cur.has(n)) : [];
-            h += `<div class="sa-label" style="margin-top:8px">${full ? `All ${H.items.length} shareholders (TRAP manager, ` : 'Top holders ('}${escapeHtml(agoText(H.savedAt))}${prev ? `; change since ${escapeHtml(agoText(hist[hist.length - 2].at))}` : ''})</div>
-                <table class="sa-table"><thead><tr><th>Shareholder</th><th class="sa-num">Shares</th><th class="sa-num">Stake</th><th class="sa-num">Value</th>${prev ? '<th class="sa-num">Change</th>' : ''}</tr></thead><tbody>
-                ${H.items.map(x => { const ch = prev ? (prev.has(x[0]) ? x[1] - prev.get(x[0]) : null) : undefined;
-                    return `<tr><td>${escapeHtml(x[0])}</td><td class="sa-num">${f(x[1])}</td><td class="sa-num">${x[2] != null ? x[2] + '%' : ''}</td><td class="sa-num">${f(x[3])}</td>${prev ? `<td class="sa-num">${ch === null ? 'new' : ch ? (ch > 0 ? '+' : '') + escapeHtml(fmt(ch)) : ''}</td>` : ''}</tr>`; }).join('')}
-                ${gone.map(n => `<tr><td>${escapeHtml(n)}</td><td class="sa-num" colspan="${prev ? 4 : 3}">left the list (had ${f(prev.get(n))})</td></tr>`).join('')}</tbody></table>`;
-        }
+        h += ttLedgerHtml(d) + ttHoldersEditHtml(d);
         if (d.trades.length) {
             h += `<div class="sa-label" style="margin-top:8px">Trades log (${d.trades.length} saved; times are estimates from "minutes ago"; price is per share)</div>
                 <table class="sa-table"><thead><tr><th>When</th><th>Player</th><th>Trade</th><th class="sa-num">Shares</th><th class="sa-num">Price</th><th class="sa-num">Total</th></tr></thead><tbody>
@@ -8972,6 +9018,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             if (e.eq == null && !e.adj) delete x.edits[who];
             GM_setValue(TT_KEY, a); renderTrapTrack();
         }));
+        view.querySelector('#sa-tt-snap')?.addEventListener('click', () => { const a = ttLoad(), x = a[sel]; if (!x) return; (x.snaps = x.snaps || []).push(ttSnapNow(x)); if (x.snaps.length > 500) x.snaps.shift(); GM_setValue(TT_KEY, a); renderTrapTrack(); });
+        view.querySelectorAll('.sa-tt-snapdel').forEach(b => b.addEventListener('click', () => { const a = ttLoad(), x = a[sel]; if (!x || !x.snaps) return; x.snaps.splice(+b.dataset.i, 1); GM_setValue(TT_KEY, a); renderTrapTrack(); }));
         view.querySelector('#sa-tt-send').addEventListener('click', async () => {
             const x = ttLoad()[sel]; if (!x) return;
             const data = Object.assign({}, x, { holderHist: (x.holderHist || []).slice(-20), holderHistFull: (x.holderHistFull || []).slice(-20) });
