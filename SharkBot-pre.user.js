@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.14
+// @version      4.2.18
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.14';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.18';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -3192,7 +3192,28 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (typeof tutorialOnScan === 'function') tutorialOnScan(false);
     });
     document.getElementById('sa-scan').title = 'Scan this page and save everything to the open planet\'s slot';
-    document.getElementById('sa-copy').addEventListener('click', copyScan);
+    // Since v4.2.17 copying the scan output first warns that it holds your own game data (unless the player chose not to be asked again)
+    document.getElementById('sa-copy').addEventListener('click', (e) => {
+        if (GM_getValue('sa-copy-warned', false)) return copyScan(e);
+        panel.querySelector('#sa-copy-warn')?.remove();
+        const w = document.createElement('div');
+        w.id = 'sa-copy-warn';
+        w.style.cssText = 'position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:1000001; width:min(420px, 90vw); padding:14px 16px; background:var(--surface2, #1c1f27); color:var(--text, #ddd); border:2px solid var(--accent, #e8893a); border-radius:8px; box-shadow:0 8px 30px rgba(0,0,0,.6); font-size:12px; line-height:1.45';
+        w.innerHTML = `<div style="font-weight:bold; color:var(--accent, #e8893a); margin-bottom:6px">⚠ This holds your own game data</div>
+            <div>The scan output is everything SharkBot read from this page: it can include your game name, planets, resources, credits, units and other numbers.</div>
+            <div style="margin-top:6px">Only send it to Sharky in a private message, not in a public channel.</div>
+            <label style="display:flex; gap:6px; align-items:center; margin-top:10px"><input type="checkbox" id="sa-copy-warn-skip"> Don't show this again</label>
+            <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:10px">
+                <button class="sa-btn" id="sa-copy-warn-no" style="margin:0">Cancel</button>
+                <button class="sa-btn" id="sa-copy-warn-yes" style="margin:0">⧉ Copy</button></div>`;
+        panel.appendChild(w);
+        const close = () => w.remove();
+        w.querySelector('#sa-copy-warn-no').addEventListener('click', close);
+        w.querySelector('#sa-copy-warn-yes').addEventListener('click', (ev) => {
+            if (w.querySelector('#sa-copy-warn-skip').checked) GM_setValue('sa-copy-warned', true);
+            close(); copyScan(ev);
+        });
+    });
     document.getElementById('sa-lag').addEventListener('click', async (e) => {
         const btn = e.currentTarget; if (LAG.on) { LAG.stop = true; return; }
         // The browser only lets a click copy (since v4.2.12): a report that couldn't be copied by itself is copied by the next click
@@ -5518,11 +5539,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             mats: s.o.cum(s.E).mats,
             tTurns: s.o.trainTurns ? s.o.trainTurns(s.E) : 0, tCost: s.o.trainCost ? s.o.trainCost(s.E) : 0,
         }));
-        rows.forEach(r => { r.tCost = (r.tCost || 0) * yourShare; r.tYour = r.tTurns * yourShare; r.tFree = r.tTurns - r.tYour; r.tDays = rateT && r.tTurns > 0 ? r.tTurns / rateT : 0; r.be = rampBreakeven(r.spent, r.tCost, r.gain, r.tDays); r.p30 = rampProfit(r.spent, r.tCost, r.gain, r.tDays, 30); });
+        rows.forEach(r => { r.tCost = (r.tCost || 0) * yourShare; r.tYour = r.tTurns * yourShare; r.tFree = r.tTurns - r.tYour; r.tDays = rateT && r.tTurns > 0 ? r.tTurns / rateT : 0; r.be = rampBreakeven(r.spent, r.tCost, r.gain, r.tDays); r.beC = rampBreakeven(r.spent, 0, r.gain, r.tDays); r.p30 = rampProfit(r.spent, r.tCost, r.gain, r.tDays, 30); });
         const tTurns = rows.reduce((t, r) => t + r.tTurns, 0), tCost = rows.reduce((t, r) => t + r.tCost, 0), gain = rows.reduce((t, r) => t + r.gain, 0);
         const tDays = rateT && tTurns > 0 ? tTurns / rateT : 0, tYour = tTurns * yourShare;   // training happens one after another
         return { rows, spent, left: capital - spent, gain, used, tTurns, tCost, tDays, tpdT, tYour, free: FREE,
-                 be: rampBreakeven(spent, tCost, gain, tDays), p30: rampProfit(spent, tCost, gain, tDays, 30) };
+                 be: rampBreakeven(spent, tCost, gain, tDays), beC: rampBreakeven(spent, 0, gain, tDays), p30: rampProfit(spent, tCost, gain, tDays, 30) };
     }
 
     function capitalLines(cap) {
@@ -6596,11 +6617,22 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 (only typed amounts count for it). Unticked investments are unmanaged. ${n} set${mgMsg ? ` · <b>${escapeHtml(mgMsg)}</b>` : ''}</div>
             <input id="sa-mg-search" placeholder="Search investments" value="${escapeHtml(mgSearch)}" style="width:100%; margin-bottom:4px" />
             <div style="overflow-x:auto; max-height:260px; overflow-y:auto"><table class="sa-unit-table" data-sort-id="admin-managed">
-                <thead><tr><th>Managed</th><th>Name</th><th style="text-align:right">Equity</th></tr></thead>
+                <thead><tr><th>Managed</th><th>Name</th><th style="text-align:right">Equity</th><th title="The player whose SharkBot shows the TRAP tracker for this investment (since v4.2.16)">Manager</th></tr></thead>
                 <tbody>${list.map(a => `<tr><td style="text-align:center" data-sort="${sm[String(a.id).toLowerCase()] ? 1 : 0}"><input type="checkbox" class="sa-mg-tick" data-id="${escapeHtml(a.id)}" data-name="${escapeHtml(a.name)}" ${sm[String(a.id).toLowerCase()] ? 'checked' : ''} /></td>
-                    <td class="sa-trap-name" title="${escapeHtml(a.name + (a.desc ? '\n' + a.desc : ''))}">${escapeHtml(a.name)}</td><td class="sa-num" data-sort="${a.total}">${escapeHtml(fmt(a.total))}</td></tr>`).join('')}</tbody></table></div>`;
+                    <td class="sa-trap-name" title="${escapeHtml(a.name + (a.desc ? '\n' + a.desc : ''))}">${escapeHtml(a.name)}</td><td class="sa-num" data-sort="${a.total}">${escapeHtml(fmt(a.total))}</td>
+                    <td>${sm[String(a.id).toLowerCase()] != null ? `<input class="sa-mg-mgr" list="sa-mg-players" data-id="${escapeHtml(a.id)}" data-name="${escapeHtml(a.name)}" value="${escapeHtml((allianceCfg().managers || {})[String(a.id).toLowerCase()] || ((GM_getValue('sa-alliance-cfg', null) || {}).managers || {})[String(a.id).toLowerCase()] || '')}" placeholder="nobody" style="width:110px" />` : ''}</td></tr>`).join('')}</tbody></table></div>
+            <datalist id="sa-mg-players">${Object.values(playersLoad().players || {}).map(x => `<option value="${escapeHtml(x.name || '')}">`).join('')}</datalist>`;
     }
     function wireManagedAdmin(view) {
+        view.querySelectorAll('.sa-mg-mgr').forEach(inp => inp.addEventListener('change', async () => {
+            inp.disabled = true; mgMsg = 'Saving…';
+            try {
+                const r = await gmPost(shareUrl(), { action: 'setmanager', user: adminCreds.user, pass: adminCreds.pass, id: inp.dataset.id, player: inp.value.trim() });
+                if (!r || !r.ok) throw new Error((r && r.error) || 'refused');
+                allianceSave(r); mgMsg = `Saved: ${inp.dataset.name} is managed by ${inp.value.trim() || 'nobody'}`;
+            } catch (e) { mgMsg = 'Not saved: ' + e.message; }
+            renderAdmin();
+        }));
         const s = view.querySelector('#sa-mg-search');
         s?.addEventListener('input', () => { mgSearch = s.value; const pos = s.selectionStart; renderAdmin(); const n = document.getElementById('sa-mg-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
         view.querySelectorAll('.sa-mg-tick').forEach(cb => cb.addEventListener('change', async () => {
@@ -7494,6 +7526,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     setInterval(() => { foreignRegCheck(); const was = panel.classList.contains('sa-locked'); if (was !== isLocked()) applyLock(); }, 3000);
     // Your Profile → Investments window is a pop-up (no page change), so look for it every few seconds
     setInterval(() => { try { checkProfileInvest(false); } catch (e) {} try { checkTrapTrack(); } catch (e) {} }, 4000);
+    try { ttTabShow(); } catch (e) {}   // TRAP tracker tab only for managers (since v4.2.16)
     setInterval(() => { if (!sbView) checkUpdate(false, 15 * 60e3); }, 15 * 60e3);
     setInterval(() => { try { readGameOrder(); } catch (e) {} }, 3000);   // the game's planet order, also from a picker list opened later (since v3.19.0)   // every 15 minutes (since v3.14.1)
 
@@ -7510,8 +7543,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
     function allianceSave(r) {
         GM_setValue('sa-alliance-cfg', { allianceId: r.allianceId || '', allianceName: r.allianceName || '', allianceNames: r.allianceNames || {},
-            managedInvest: r.managedInvest || {}, savedAt: new Date().toISOString() });
+            managedInvest: r.managedInvest || {}, managers: r.managers || {}, myManaged: Array.isArray(r.myManaged) ? r.myManaged : [], savedAt: new Date().toISOString() });
         try { renderBank(); renderTrapCalc(); renderStatements(); } catch (e) {}
+        try { ttTabShow(); } catch (e) {}
     }
     // Investments set to managed for everyone (since v3.3.0): { investment ID: name }. They override players' ticks.
     function serverManaged() { return (GM_getValue('sa-alliance-cfg', null) || {}).managedInvest || {}; }
@@ -8540,6 +8574,15 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // Reads an investment's public windows as you open them (Info, Top Holders, Trades and the Earning report) and keeps them
     // on this computer only: nothing is sent. Earnings per day come straight from the game's own Earning report.
     const TT_KEY = 'sa-trap-track';
+    // Since v4.2.16 only managed investments whose manager Sharky set to this player (from the server's config) are tracked;
+    // with none, the TRAP tracker tab is hidden
+    function ttAllowed() { return new Set(((GM_getValue('sa-alliance-cfg', null) || {}).myManaged || []).map(x => String(x.name || '').trim().toLowerCase()).filter(Boolean)); }
+    const ttOk = (name, set) => set.has(String(name || '').trim().toLowerCase());
+    function ttTabShow() {
+        const show = ttAllowed().size > 0;
+        panel.querySelectorAll('.sa-mtab[data-group="trapwatch"]').forEach(t => { t.style.display = show ? '' : 'none'; });
+        if (!show && panel.querySelector('.sa-mtab[data-group="trapwatch"].active')) panel.querySelector('.sa-mtab[data-group="general"]')?.click();
+    }
     function ttLoad() { return GM_getValue(TT_KEY, {}) || {}; }
     const ttTxt = el => ((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
     function ttFind(re, root) {
@@ -8653,7 +8696,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     let ttSig = '';
     function checkTrapTrack() {
         if (isLocked() || sbView) return;
-        const wins = readTrapWindow(), reps = readEarningReport(), mgr = readTrapManager();
+        const ok = ttAllowed(); if (!ok.size) return;
+        const wins = readTrapWindow().filter(x => ttOk(x.name, ok)), reps = readEarningReport().filter(x => ttOk(x.name, ok)), mgr = readTrapManager().filter(x => ttOk(x.name, ok));
         if (!wins.length && !reps.length && !mgr.length) return;
         const sig = JSON.stringify([wins.map(w => [w.name, Object.assign({}, w.info, { savedAt: 0 }), w.holders, (w.trades || []).map(t => [t.who, t.qty, t.price])]), reps.map(r => [r.name, Object.assign({}, r.report, { savedAt: 0 })]), mgr]);
         if (sig === ttSig) return;
@@ -8682,7 +8726,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
     function renderTrapTrack() {
         const view = document.getElementById('sa-tt-view'); if (!view) return;
-        const all = ttLoad(), names = Object.keys(all);
+        const ok = ttAllowed(), all = ttLoad();
+        // Investments no longer yours to manage are dropped from this computer
+        const drop = Object.keys(all).filter(n => !ttOk(n, ok)); if (drop.length) { drop.forEach(n => delete all[n]); GM_setValue(TT_KEY, all); }
+        if (!ok.size) { view.innerHTML = '<div class="sa-empty">The TRAP tracker is for managers of managed investments. Sharky picks who manages each one.</div>'; return; }
+        const names = Object.keys(all);
         if (!names.length) { view.innerHTML = '<div class="sa-empty">Nothing yet. In-game, open an investment and look at its Info, Top Holders and Trades tabs, then open its Earning report. SharkBot saves what each shows.</div>'; return; }
         const seen = n => { const d = all[n]; return Math.max(...[d.info && d.info.savedAt, d.report && d.report.savedAt, d.holders && d.holders.savedAt].filter(Boolean).map(t => +new Date(t)), 0); };
         names.sort((a, b) => seen(b) - seen(a));
@@ -9440,7 +9488,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 : r.o.research ? `Lv ${r.o.L0} → ${r.E}${r.o.cum(r.E).energySSB ? ` · +${f(r.o.cum(r.E).energySSB)} SSB` : ''}`
                 : `+${f(r.o.sizeGain(r.E))} ${escapeHtml(r.o.what || 'size')}`;
             H.push(`<div style="overflow-x:auto"><table class="sa-unit-table sa-traps-table">
-                <thead><tr><th>Upgrade</th><th>Levels</th><th title="Credits and materials spent now">Instant</th><th>Adds</th><th title="Future cost: turns to train the new workers (plus research turns), and how many days of your turns that is">Future (turns)</th><th>Credits/day</th><th title="Days until income is full (all new workers trained)">Full after</th><th title="Days until it has paid for itself: instant cost plus training turns, with income growing as workers are trained">Break-even</th></tr></thead>
+                <thead><tr><th>Upgrade</th><th>Levels</th><th title="Credits and materials spent now (resources you hold count at their market sell price)">Cost now</th><th title="What the upgrade gives">Adds</th><th title="Turns you spend training the new workers; the rest is trained free by passive training. Under it: all turns needed, and how many days of turns that is">Your turns</th><th title="Extra credits per day once every new worker is trained">Credits/day</th><th title="Days until every new worker is trained and the full Credits/day is reached">Full in</th><th title="Days until the credits spent are earned back, with income growing as workers are trained. Turns aren't counted">Pays back (credits)</th><th title="Same, but the turns you spend are counted as a cost too, at your Value Optimizer turn value">Pays back (+ turns)</th></tr></thead>
                 <tbody>${plan.rows.map(r => `<tr>
                     <td class="sa-trap-name" title="${escapeHtml(r.o.label)}">${escapeHtml(r.o.label)}</td>
                     <td class="sa-num" title="${r.o.L0.toLocaleString()} → ${r.E.toLocaleString()}">+${r.levels.toLocaleString()}</td>
@@ -9449,10 +9497,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                     <td class="sa-num" title="${r.tCost > 0 ? 'worth ' + escapeHtml(fmt(r.tCost)) : ''}">${r.tTurns > 0 ? escapeHtml(exT(r.tYour)) + `<div style="font-size:9px; color:var(--muted)">of ${escapeHtml(exT(r.tTurns))} (rest free)${r.tDays ? ` · ${dd(r.tDays)}` : ''}</div>` : '—'}</td>
                     <td class="sa-num sa-diff-pos">${r.o.hasGain ? '+' + f(r.gain) : '—'}</td>
                     <td class="sa-num">${r.tDays ? dd(r.tDays) : 'now'}</td>
-                    <td class="sa-num">${r.o.hasGain ? dd(r.be) : '—'}</td></tr>`).join('')}
+                    <td class="sa-num">${r.o.hasGain ? dd(r.beC) : '—'}</td>
+                    <td class="sa-num">${r.o.hasGain ? (r.tCost > 0 ? dd(r.be) : 'same') : '—'}</td></tr>`).join('')}
                 <tr class="sa-stmt-total"><td>Total</td><td></td><td class="sa-num">${f(plan.spent)}</td><td></td>
                     <td class="sa-num" title="${plan.tCost > 0 ? 'worth ' + escapeHtml(fmt(plan.tCost)) : ''}">${plan.tTurns > 0 ? f(plan.tTurns) + (plan.tDays ? `<div style="font-size:9px; color:var(--muted)">${dd(plan.tDays)} of turns</div>` : '') : '—'}</td>
-                    <td class="sa-num sa-diff-pos">+${f(plan.gain)}</td><td class="sa-num">${plan.tDays ? dd(plan.tDays) : 'now'}</td><td class="sa-num">${plan.gain > 0 ? dd(plan.be) : '—'}</td></tr>
+                    <td class="sa-num sa-diff-pos">+${f(plan.gain)}</td><td class="sa-num">${plan.tDays ? dd(plan.tDays) : 'now'}</td><td class="sa-num">${plan.gain > 0 ? dd(plan.beC) : '—'}</td><td class="sa-num">${plan.gain > 0 ? (plan.tCost > 0 ? dd(plan.be) : 'same') : '—'}</td></tr>
                 </tbody></table></div>`);
             const meta = [];
             if (plan.left > 0) meta.push(`Left over: ${f(plan.left)}`);
@@ -11968,6 +12017,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         return { cards, types: [...new Set(cards.map(c => c.type))].length };
     }
 
+    // Search (since v4.2.18): matches a card type or an effect; matching lists open by themselves
+    var cardsSearch = '';
     function renderCards() {
         const view = document.getElementById('sa-cards-view');
         if (!view) return;
@@ -11990,12 +12041,17 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const cardTag = (c) => `${c.type}${c.level != null ? ' Lv ' + c.level : ''}`;
         Object.values(byEffect).forEach(g => g.list.sort((x, y) =>
             isBetter(x.e, y.e) ? -1 : isBetter(y.e, x.e) ? 1 : y.c.days - x.c.days));
+        const q = cardsSearch.trim().toLowerCase(), has = (t) => String(t || '').toLowerCase().includes(q);
+        const effMatch = (c) => c.effects.some(e => has(e.stat) || has(e.raw));
+        const open = q ? ' open' : '';
         const effectHtml = Object.values(byEffect)
+            .map(g => !q || has(g.stat) ? g : Object.assign({}, g, { list: g.list.filter(x => has(x.c.type)) }))
+            .filter(g => g.list.length)
             .sort((a, b) => b.list.length - a.list.length || a.stat.localeCompare(b.stat))
             .map(g => {
                 const top = g.list[0];
                 const total = g.list.reduce((n, x) => n + (x.c.days || 0), 0);
-                return `<details class="sa-dd"><summary title="${escapeHtml(g.stat)}: ${g.list.length} cards, ${total} days in total">
+                return `<details class="sa-dd"${open}><summary title="${escapeHtml(g.stat)}: ${g.list.length} cards, ${total} days in total">
                     <span class="sa-dd-name">${escapeHtml(g.stat)} <span style="color:var(--dim)">(${g.list.length} · ${total}d)</span></span>
                     <span class="sa-dd-val">${signed(top.e.value, g.unit)}</span>
                     <span class="sa-dd-days" title="${daysTip(top.c.days)}">${top.c.days}d</span></summary>
@@ -12008,11 +12064,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
 
         const groups = {};
         data.cards.forEach(c => (groups[c.type] = groups[c.type] || []).push(c));
-        const typeHtml = Object.entries(groups).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+        const typeHtml = Object.entries(groups).map(([type, list]) => [type, !q || has(type) ? list : list.filter(effMatch)]).filter(([, l]) => l.length).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
             .map(([type, list]) => {
                 const sorted = list.slice().sort((a, b) => b.days - a.days);
                 const total = list.reduce((n, c) => n + (c.days || 0), 0);
-                return `<details class="sa-dd"><summary>
+                return `<details class="sa-dd"${open}><summary>
                     <span class="sa-dd-name">${escapeHtml(type)} <span style="color:var(--dim)">×${list.length}</span></span>
                     <span class="sa-dd-days" title="All ${list.length} cards together last ${total} days">${total}d</span></summary>
                     <div class="sa-dd-body">${sorted.map(c => `<div class="sa-dd-row">
@@ -12026,12 +12082,15 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             <div class="sa-slot-meta" style="margin-bottom:6px">${data.cards.length} cards · ${Object.keys(groups).length} types ·
                 saved ${new Date(data.savedAt).toLocaleString()}<br>
                 Only one card can be active. Days = how long a card lasts once used.</div>
+            <input id="sa-cards-search" placeholder="Search cards by type or effect (e.g. Barracks, training, attack)" value="${escapeHtml(cardsSearch)}" style="width:100%; margin-bottom:6px" />
             <div class="sa-label">Best card by effect</div>
             <div class="sa-dd-head"><span style="flex:1">Effect (cards · total days)</span><span>Best</span><span style="width:34px; text-align:right">Days</span></div>
             ${effectHtml}
             <div class="sa-label" style="margin-top:10px">Cards by type</div>
             <div class="sa-dd-head"><span style="flex:1">Type (count)</span><span style="width:40px; text-align:right">Total</span></div>
-            ${typeHtml}`;
+            ${typeHtml}${q && !effectHtml && !typeHtml ? '<div class="sa-empty">No card type or effect matches.</div>' : ''}`;
+        const si = view.querySelector('#sa-cards-search');
+        si.addEventListener('input', () => { cardsSearch = si.value; const pos = si.selectionStart; renderCards(); const n = document.getElementById('sa-cards-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
     }
     renderCards();
 
