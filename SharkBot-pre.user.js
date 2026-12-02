@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.44
+// @version      4.2.45
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.44';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.45';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9190,22 +9190,23 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         return `${n(m.a)} · ${m.r.toFixed(3)}^${k}`;
     }
     // Formula hub (since v4.2.41): every formula SharkBot knows (built in, or shared by Sharky for everyone) and what's still unknown
+    // Shown like the Formula Finder's results (since v4.2.45): one line per resource, k = the level you reach
     const FF_BUILTIN = [
-        ['Area upgrade (every Area)', 'credits of level k = 40 K · k^1.7, × (1 − area cost card)'],
-        ['Tick Generator', 'credits 800 M·n + 1.2 B·Σk^2.5 · gold n + 8·Σk^1.3 · iron 3n + 10·Σk^1.5 · tritium n + 10·Σk^1.3'],
-        ['Barracks', 'credits round(1.269^S·(1.269^(E−S) − 1)/0.269) · 10 M × (1 − card) · iron Σ(10 + 10k^1.5) · gold Σ(1 + k^1.5)'],
-        ['Income Facility', 'level k → k+1: credits 500 M · (1 + k^2.2) · gold round(3 + 3k^1.5) · bonus +0.4·L^1.17 %'],
-        ['Money Printer', 'level L: credits 1 M · (L⁴ + 1.11^L) · gold 1 + (L − 2)^1.2 · iron 1 + 10(L − 10)^1.5'],
-        ['Research costs', 'per research group (Research calculator), × brain boost and requirement card'],
-        ['Energy storage', 'Solar 3,000·L·(1 + 5%·Solar research) · Coal 3,000·L · Wind 5,000·L · Tritium Power 100 K·L · Accumulator 10 K·L · SSB ×100, × Energy Core, Energy Technology, card'],
-        ['Training', 'units per turn from Barracks, Education/Tactics research, professors and cards (Training calculator)'],
-        ['Credit Gen / Resource Gen', 'Sean\'s sheets: workers, mines, Wood Cutters, Coal Power, Blast Furnace'],
-        ['Untrained per tick', '(√(farmers ÷ 3) + 10) · (0.3·Food Factories^1.18 + 100)/100 · (1 + card) · productivity'],
-        ['Factory production', '(industrial^0.3 + factory^0.35 + engineers^0.4) · Factory^0.62 · (1 + Giga Factory^1.14/100) · (1 + 2%·Automation)'],
-        ['Sickness', 'healed and added per tick (Productivity calculator)'],
-        ['Invest Create', '(credits ÷ vol²)^0.06 · (turns ÷ vol²)^0.06 ÷ 88,000 · (1 + card) per 30 min'],
-        ['Volatility tax · Turn Refill', 'the game\'s formulas (TRAPs calculator, Turn Storage)'],
-        ['Attack · Assassination', 'strength, losses and roll (Attack and Assassination calculators)'],
+        ['Area upgrade (every Area)', 'cost', [['Credits', '40 K · k^1.7', '× (1 − area cost card)']]],
+        ['Tick Generator', 'cost', [['Credits', '800 M + 1.2 B · (k−1)^2.5'], ['Gold', '1 + 8 · (k−1)^1.3'], ['Iron', '3 + 10 · (k−1)^1.5'], ['Tritium', '1 + 10 · (k−1)^1.3']]],
+        ['Barracks', 'cost', [['Credits', '10 M · 1.269^(k−1)', '× (1 − Barracks cost card)'], ['Iron', '10 + 10 · (k−1)^1.5'], ['Gold', '1 + (k−1)^1.5']]],
+        ['Income Facility', 'cost', [['Credits', '500 M + 500 M · (k−1)^2.2'], ['Gold', '3 + 3 · (k−1)^1.5'], ['Bonus', '0.4 · L^1.17 %', 'at level L']]],
+        ['Money Printer', 'cost', [['Credits', '1 M · (k^4 + 1.11^k)'], ['Gold', '1 + (k − 2)^1.2', 'from level 2'], ['Iron', '1 + 10 · (k − 10)^1.5', 'from level 10']]],
+        ['Research costs', 'other', [['All', 'per research group', 'Research calculator; × brain boost and requirement card']]],
+        ['Energy storage', 'other', [['Solar Power', '3,000 · L · (1 + 5% · Solar research)'], ['Coal Power', '3,000 · L'], ['Wind Power', '5,000 · L'], ['Tritium Power', '100 K · L'], ['Tritium Accumulator', '10 K · L'], ['SSB', '100 each'], ['All', '× Energy Core (1 + L^1.2/5 %) × Energy Technology (1 + 1%·L) × card']]],
+        ['Untrained per tick', 'other', [['Untrained', '(√(farmers ÷ 3) + 10) · (0.3 · FF^1.18 + 100)/100', '× (1 + card) × productivity; FF = Food Factories level']]],
+        ['Factory production', 'other', [['Per tick', '(ind^0.3 + fact^0.35 + eng^0.4) · Factory^0.62', '× (1 + Giga Factory^1.14/100) × (1 + 2% · Automation)']]],
+        ['Invest Create', 'other', [['Per 30 min', '(credits ÷ vol²)^0.06 · (turns ÷ vol²)^0.06 ÷ 88,000', '× (1 + card)']]],
+        ['Training', 'other', [['Units/turn', 'Barracks, Education/Tactics research, professors, cards', 'Training calculator']]],
+        ['Credit Gen · Resource Gen', 'other', [['Income', 'Sean\'s sheets', 'workers, mines, Wood Cutters, Coal Power, Blast Furnace']]],
+        ['Sickness', 'other', [['Per tick', 'healed − added', 'Productivity calculator']]],
+        ['Volatility tax · Turn Refill', 'other', [['', 'the game\'s formulas', 'TRAPs calculator, Turn Storage']]],
+        ['Attack · Assassination', 'other', [['', 'strength, losses and roll', 'Attack and Assassination calculators']]],
     ];
     const FF_OPEN = ['Food Factories slider below 100% (untrained)', 'NERD share price', 'Productivity from workers (industrial / commercial)', 'Fleet mining yield', 'Energy facility upgrade costs (Formula Finder can find these)'];
     function ffShared() { return (GM_getValue('sa-alliance-cfg', null) || {}).formulas || {}; }
@@ -9215,8 +9216,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const facUnknown = Array.from(fac).filter(n => !knownFac.has(n.toLowerCase())).sort();
         const resUnknown = (getRSlot('A')?.items || []).map(i => cleanName(i.name)).filter(n => n && !RC_GROUPS.some(g => g.names.some(x => x.toLowerCase() === n.toLowerCase()))).sort();
         const sharedRows = Object.keys(shared).sort().map(n => `<tr><td>${escapeHtml(n)} <span style="color:var(--accent)" title="Shared by Sharky with every player">★</span></td><td>${Object.entries(shared[n].fits || {}).map(([r, m]) => `${escapeHtml(r)}: <code>${escapeHtml(ffFormulaText(m))}</code>`).join(' · ')}</td></tr>`).join('');
+        const block = (name, rows, star) => rows.map((r, i) => `<tr>${i === 0 ? `<td rowspan="${rows.length}" style="white-space:nowrap; vertical-align:top"><b>${escapeHtml(name)}</b>${star ? ' <span style="color:var(--accent)" title="Shared by Sharky with every player">★</span>' : ''}</td>` : ''}
+            <td style="white-space:nowrap">${escapeHtml(r[0])}</td><td><code>${escapeHtml(r[1])}</code>${r[2] ? ` <span style="color:var(--muted); font-size:10px">${escapeHtml(r[2])}</span>` : ''}</td></tr>`).join('');
+        const sharedBlocks = Object.keys(shared).sort().map(n => block(n, Object.entries(shared[n].fits || {}).map(([r, m]) => [r, ffFormulaText(m)]), true)).join('');
         return `<details class="sa-dd" open><summary><span class="sa-dd-name">Known formulas (${FF_BUILTIN.length + Object.keys(shared).length})</span></summary>
-            <table class="sa-table"><tbody>${FF_BUILTIN.map(([n, t]) => `<tr><td style="white-space:nowrap">${escapeHtml(n)}</td><td>${escapeHtml(t)}</td></tr>`).join('')}${sharedRows}</tbody></table>
+            <table class="sa-table"><thead><tr><th>Formula</th><th>Resource</th><th>Cost of level k (or value)</th></tr></thead><tbody>${FF_BUILTIN.map(([n, , rows]) => block(n, rows)).join('')}${sharedBlocks}</tbody></table>
             <div style="font-size:10px; color:var(--muted)">★ = found with the Formula Finder and shared by Sharky with every player (cost of level k).</div></details>
             <details class="sa-dd" open><summary><span class="sa-dd-name">Not known yet (${facUnknown.length + resUnknown.length + FF_OPEN.length})</span></summary>
             <div style="font-size:11px; margin:4px 0"><b>Facility costs</b> (from your Facilities scans): ${facUnknown.length ? facUnknown.map(escapeHtml).join(', ') : 'none — or scan Facilities'}</div>
