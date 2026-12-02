@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.41
+// @version      4.2.42
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.41';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.42';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9050,7 +9050,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // computer). For each resource SharkBot fits the cost of one level k as a + b·k^p (k = the level reached, or the level before it)
     // or a·r^k, picking whichever matches every saved total best.
     const FF_KEY = 'sa-ff';
-    function ffLoad() { return GM_getValue(FF_KEY, {}) || {}; }
+    function ffLoad() {
+        const all = GM_getValue(FF_KEY, {}) || {};
+        // Points saved before v4.2.42 read "1 Tritium" as 1 T of "Ritium": turn them back into Tritium
+        let fixed = false;
+        Object.values(all).forEach(list => (list || []).forEach(x => { if (x.costs && x.costs.Ritium != null) { if (x.costs.Tritium == null) x.costs.Tritium = Math.round(x.costs.Ritium / 1e12 * 1000) / 1000; delete x.costs.Ritium; fixed = true; } }));
+        if (fixed) GM_setValue(FF_KEY, all);
+        return all;
+    }
     function ffReadPopup() {
         const x = document.evaluate("//*[not(ancestor::*[@id='" + PANEL_ID + "'])][contains(text(),'Upgrade amount')]", document.body, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
         if (!x) return null;
@@ -9066,7 +9073,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const costs = {};
         for (let i = ci + 1; i < texts.length; i++) {
             const t = texts[i].t; if (/^upgrade to level/i.test(t)) break;
-            const m = t.match(/^([\d][\d.,]*)\s*(K|M|B|T|Qa|Qi|Sx|Sp|Oc|[A-Za-z]*illion)?\s*([A-Za-z][A-Za-z ]*)?$/);
+            // A unit only counts as a unit when a space or the end follows it ("1 Tritium" is 1, not 1 T + "ritium"; since v4.2.42)
+            const m = t.match(/^([\d][\d.,]*)\s*(?:(K|M|B|T|Qa|Qi|Sx|Sp|Oc|[A-Za-z]*illion)(?=\s|$))?\s*([A-Za-z][A-Za-z ]*)?$/);
             if (!m) continue;
             let res = (m[3] || '').trim();
             if (!res) { const box = texts[i].el.closest('div, span, td') || texts[i].el; const img = box && box.querySelector('img');
