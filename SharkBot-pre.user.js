@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.26
+// @version      4.2.27
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.26';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.27';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -8754,9 +8754,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const d = get(w.name);
             d.info = Object.assign({}, d.info || {}, Object.fromEntries(Object.entries(w.info).filter(([, v]) => v != null)));
             if (w.holders && w.holders.length) ttHolders(d, w.holders, '');
-            (w.trades || []).forEach(t => {   // the same trade read again a little later: same player, amount and price within 3 minutes
-                if (!d.trades.some(o => o.who === t.who && o.qty === t.qty && o.dir === t.dir && Math.abs(o.price - t.price) <= Math.abs(t.price) * 1e-6 && Math.abs(o.at - t.at) < 180e3)) d.trades.push(t);
-            });
+            (w.trades || []).forEach(t => { if (!d.trades.some(o => ttSameTrade(o, t))) d.trades.push(t); });
+            d.trades = ttDedupe(d.trades);
             d.trades.sort((a, b) => b.at - a.at); if (d.trades.length > 500) d.trades.length = 500;
         });
         reps.forEach(r => {
@@ -8776,6 +8775,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
     // Investment steps (since v4.2.25): 1 Creation, 2 Break Even, 3 Profit, 4 Ending. Buying shares for X credits puts 0.90·X into equity,
     // loses 0.09·X and adds 0.01·X to unpaid debt: the buyer starts 10% down. Credits lost = 10% of every Buy in the trades log.
+    // The same trade read again later (since v4.2.27): same player, direction, amount and price, at a time within the game's rounding.
+    // "1 day ago" or "5 hours ago" only says the day or hour, so the allowed gap grows with the trade's age (10%, at least 3 minutes, a day for "days")
+    function ttSameTrade(o, t) {
+        if (o.who !== t.who || o.qty !== t.qty || o.dir !== t.dir || Math.abs(o.price - t.price) > Math.abs(t.price) * 1e-6) return false;
+        const age = Math.max(0, Date.now() - Math.min(o.at, t.at)), tol = Math.max(180e3, age * 0.1, age > 86400e3 ? 86400e3 : 0);
+        return Math.abs(o.at - t.at) <= tol;
+    }
+    function ttDedupe(list) { const out = []; (list || []).slice().sort((a, b) => b.at - a.at).forEach(t => { if (!out.some(o => ttSameTrade(o, t))) out.push(t); }); return out; }
     function ttNetDay(r) {
         if (!r || !r.period || r.interest == null) return null;
         const tax = r.taxTotal != null ? r.taxTotal : (r.taxes || []).reduce((t, x) => t + (x.amt || 0), 0);
@@ -8800,23 +8807,21 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 ${step === 'breakeven' ? `<tr><td>Days left at today's net</td><td class="sa-num">${netDay > 0 ? days((lost - earned) / netDay) : 'not earning'}</td></tr>` : ''}
                 </tbody></table><div style="font-size:10px; color:var(--muted); margin:3px 0 8px">Only buys SharkBot saw in Trades count; open Trades now and then to keep the log full.</div>`;
         } else {
-            // Ending payout (since v4.2.26): a holder who sells gets their part of the latest equity (shares ÷ total shares × equity);
-            // share price doesn't matter and selling has no fee. Profit = that minus what they paid (buys seen in the trades log)
-            const newer = (a, b) => (a && a.savedAt ? +new Date(a.savedAt) : 0) >= (b && b.savedAt ? +new Date(b.savedAt) : 0);
-            const eqNow = d.report && d.report.equity != null && newer(d.report, d.info) ? d.report.equity : (d.info && d.info.equity) ?? (d.report && d.report.equity);
-            const tot = d.info && d.info.shares, H = d.holdersFull || d.holders;
-            if (!eqNow || !tot || !H) h += '<div style="font-size:10px; color:var(--muted); margin-bottom:8px">Open the investment\'s Info and Top Holders (or the TRAP manager) for the payout table.</div>';
+            // Ending payout (since v4.2.27): each player's equity = 90% of what they bought − 100% of what they sold (price × shares in the
+            // trades log), added up per player. That's what they get when they sell out; no fee
+            const by = {};
+            (d.trades || []).forEach(t => { if (t.qty == null || t.price == null) return; const p = by[t.who] = by[t.who] || { b: 0, s: 0 }; if (t.dir[0] === '<') p.b += t.qty * t.price; else p.s += t.qty * t.price; });
+            const H = d.holdersFull || d.holders, shares = {}; (H ? H.items : []).forEach(x => { shares[x[0]] = x[1]; if (!by[x[0]]) by[x[0]] = { b: 0, s: 0 }; });
+            const names = Object.keys(by).sort((a, b) => (0.9 * by[b].b - by[b].s) - (0.9 * by[a].b - by[a].s));
+            if (!names.length) h += '<div style="font-size:10px; color:var(--muted); margin-bottom:8px">Open the investment\'s Trades (and Top Holders or the TRAP manager) for the payout table.</div>';
             else {
-                let sumPay = 0, sumShares = 0;
-                const rows = H.items.map(x => {
-                    const pay = eqNow * (x[1] || 0) / tot; sumPay += pay; sumShares += x[1] || 0;
-                    const paid = buys.filter(t => t.who === x[0]).reduce((t, b) => t + b.qty * b.price, 0);
-                    return `<tr><td>${escapeHtml(x[0])}</td><td class="sa-num">${f(x[1])}</td><td class="sa-num">${(100 * (x[1] || 0) / tot).toFixed(2)}%</td><td class="sa-num">${f(pay)}</td><td class="sa-num">${paid > 0 ? f(paid) : '—'}</td><td class="sa-num ${paid > 0 ? (pay >= paid ? 'sa-diff-pos' : 'sa-diff-neg') : ''}">${paid > 0 ? (pay >= paid ? '+' : '') + f(pay - paid) : '—'}</td></tr>`;
-                }).join('');
-                h += `<div style="font-size:11px; margin-bottom:4px">If every holder sells now, each gets their part of the equity (<b>${f(eqNow)}</b>, ${f(tot)} shares). No fee; share price doesn't count.</div>
-                    <table class="sa-table"><thead><tr><th>Holder</th><th class="sa-num">Shares</th><th class="sa-num">Stake</th><th class="sa-num">Gets</th><th class="sa-num" title="Buys seen in the trades log">Paid</th><th class="sa-num">Profit</th></tr></thead><tbody>${rows}
-                    <tr class="sa-stmt-total"><td>${d.holdersFull ? 'All holders' : 'Top holders shown'}</td><td class="sa-num">${f(sumShares)}</td><td class="sa-num">${(100 * sumShares / tot).toFixed(1)}%</td><td class="sa-num">${f(sumPay)}</td><td></td><td></td></tr></tbody></table>
-                    <div style="font-size:10px; color:var(--muted); margin:3px 0 8px">Later sellers lose nothing for selling later, except the interest they didn't have time to earn.${d.holdersFull ? '' : ' Open the TRAP manager for every holder.'}</div>`;
+                let T = { b: 0, s: 0 };
+                const rows = names.map(n => { const p = by[n], eqP = 0.9 * p.b - p.s; T.b += p.b; T.s += p.s;
+                    return `<tr><td>${escapeHtml(n)}</td><td class="sa-num">${shares[n] != null ? f(shares[n]) : '—'}</td><td class="sa-num">${p.b ? f(p.b) : '—'}</td><td class="sa-num">${p.s ? f(p.s) : '—'}</td><td class="sa-num">${p.b ? f(0.1 * p.b) : '—'}</td><td class="sa-num"><b>${p.b || p.s ? f(eqP) : '—'}</b></td></tr>`; }).join('');
+                h += `<div style="font-size:11px; margin-bottom:4px">When a holder sells out they get their equity: <b>90% of what they bought − what they sold</b>, added up from the trades log. No fee; share price doesn't count.</div>
+                    <table class="sa-table"><thead><tr><th>Player</th><th class="sa-num">Shares</th><th class="sa-num">Bought</th><th class="sa-num">Sold</th><th class="sa-num" title="10% of what they bought (9% lost + 1% unpaid debt)">Lost</th><th class="sa-num">Equity (gets)</th></tr></thead><tbody>${rows}
+                    <tr class="sa-stmt-total"><td>Total</td><td></td><td class="sa-num">${f(T.b)}</td><td class="sa-num">${f(T.s)}</td><td class="sa-num">${f(0.1 * T.b)}</td><td class="sa-num"><b>${f(0.9 * T.b - T.s)}</b></td></tr></tbody></table>
+                    <div style="font-size:10px; color:var(--muted); margin:3px 0 8px">Only trades SharkBot saw count (the game's Trades tab shows recent ones); open it now and then to keep the log full. Players with "—" have no trades in the log.</div>`;
             }
         }
         // Investor break-even: a buyer starts 10% down and earns their stake's share of the net
@@ -8848,6 +8853,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const seen = n => { const d = all[n]; return Math.max(...[d.info && d.info.savedAt, d.report && d.report.savedAt, d.holders && d.holders.savedAt].filter(Boolean).map(t => +new Date(t)), 0); };
         names.sort((a, b) => seen(b) - seen(a));
         let sel = GM_getValue('sa-tt-sel', ''); if (!all[sel]) sel = names[0];
+        if (all[sel] && all[sel].trades) { const n0 = all[sel].trades.length; all[sel].trades = ttDedupe(all[sel].trades); if (all[sel].trades.length !== n0) GM_setValue(TT_KEY, all); }
         const d = all[sel], i = d.info || {}, r = d.report, row = (k, v) => `<tr><td>${escapeHtml(k)}</td><td class="sa-num">${v}</td></tr>`, f = v => v == null ? '—' : escapeHtml(fmt(v));
         let h = `<div style="display:flex; gap:6px; align-items:center; margin-bottom:6px"><select class="sa-select" id="sa-tt-sel">${names.map(n => `<option value="${escapeHtml(n)}" ${n === sel ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select>
             <button class="sa-btn" id="sa-tt-forget" title="Delete everything saved for this investment">Forget</button></div>`;
