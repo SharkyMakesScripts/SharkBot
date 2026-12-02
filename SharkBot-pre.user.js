@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.40
+// @version      4.2.41
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.40';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.41';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -7629,7 +7629,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             return prevCfg.myManaged || [];
         };
         GM_setValue('sa-alliance-cfg', { allianceId: r.allianceId || '', allianceName: r.allianceName || '', allianceNames: r.allianceNames || {},
-            managedInvest: r.managedInvest || {}, managers: r.managers || prevCfg.managers || {}, myManaged: mineFrom(r), savedAt: new Date().toISOString() });
+            managedInvest: r.managedInvest || {}, managers: r.managers || prevCfg.managers || {}, myManaged: mineFrom(r), savedAt: new Date().toISOString(),
+            formulas: r.formulas || prevCfg.formulas || {} });   // shared facility cost formulas (since v4.2.41)
         try { renderBank(); renderTrapCalc(); renderStatements(); } catch (e) {}
         try { ttTabShow(); } catch (e) {}
     }
@@ -9173,12 +9174,49 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (m.kind === 'pow') return `${m.a ? n(m.a) + ' + ' : ''}${n(m.b)} · ${k}^${m.p}`;
         return `${n(m.a)} · ${m.r.toFixed(3)}^${k}`;
     }
+    // Formula hub (since v4.2.41): every formula SharkBot knows (built in, or shared by Sharky for everyone) and what's still unknown
+    const FF_BUILTIN = [
+        ['Area upgrade (every Area)', 'credits of level k = 40 K · k^1.7, × (1 − area cost card)'],
+        ['Tick Generator', 'credits 800 M·n + 1.2 B·Σk^2.5 · gold n + 8·Σk^1.3 · iron 3n + 10·Σk^1.5 · tritium n + 10·Σk^1.3'],
+        ['Barracks', 'credits round(1.269^S·(1.269^(E−S) − 1)/0.269) · 10 M × (1 − card) · iron Σ(10 + 10k^1.5) · gold Σ(1 + k^1.5)'],
+        ['Income Facility', 'level k → k+1: credits 500 M · (1 + k^2.2) · gold round(3 + 3k^1.5) · bonus +0.4·L^1.17 %'],
+        ['Money Printer', 'level L: credits 1 M · (L⁴ + 1.11^L) · gold 1 + (L − 2)^1.2 · iron 1 + 10(L − 10)^1.5'],
+        ['Research costs', 'per research group (Research calculator), × brain boost and requirement card'],
+        ['Energy storage', 'Solar 3,000·L·(1 + 5%·Solar research) · Coal 3,000·L · Wind 5,000·L · Tritium Power 100 K·L · Accumulator 10 K·L · SSB ×100, × Energy Core, Energy Technology, card'],
+        ['Training', 'units per turn from Barracks, Education/Tactics research, professors and cards (Training calculator)'],
+        ['Credit Gen / Resource Gen', 'Sean\'s sheets: workers, mines, Wood Cutters, Coal Power, Blast Furnace'],
+        ['Untrained per tick', '(√(farmers ÷ 3) + 10) · (0.3·Food Factories^1.18 + 100)/100 · (1 + card) · productivity'],
+        ['Factory production', '(industrial^0.3 + factory^0.35 + engineers^0.4) · Factory^0.62 · (1 + Giga Factory^1.14/100) · (1 + 2%·Automation)'],
+        ['Sickness', 'healed and added per tick (Productivity calculator)'],
+        ['Invest Create', '(credits ÷ vol²)^0.06 · (turns ÷ vol²)^0.06 ÷ 88,000 · (1 + card) per 30 min'],
+        ['Volatility tax · Turn Refill', 'the game\'s formulas (TRAPs calculator, Turn Storage)'],
+        ['Attack · Assassination', 'strength, losses and roll (Attack and Assassination calculators)'],
+    ];
+    const FF_OPEN = ['Food Factories slider below 100% (untrained)', 'NERD share price', 'Productivity from workers (industrial / commercial)', 'Fleet mining yield', 'Energy facility upgrade costs (Formula Finder can find these)'];
+    function ffShared() { return (GM_getValue('sa-alliance-cfg', null) || {}).formulas || {}; }
+    function ffHubHtml() {
+        const shared = ffShared(), knownFac = new Set(['tick generator', 'barracks', 'income facility', ...Object.keys(shared).map(n => n.toLowerCase())]);
+        const fac = new Set(); planetIds().forEach(id => (getFSlot(id)?.items || []).forEach(i => { if (i.kind !== 'area' && i.name) fac.add(cleanName(i.name)); }));
+        const facUnknown = Array.from(fac).filter(n => !knownFac.has(n.toLowerCase())).sort();
+        const resUnknown = (getRSlot('A')?.items || []).map(i => cleanName(i.name)).filter(n => n && !RC_GROUPS.some(g => g.names.some(x => x.toLowerCase() === n.toLowerCase()))).sort();
+        const sharedRows = Object.keys(shared).sort().map(n => `<tr><td>${escapeHtml(n)} <span style="color:var(--accent)" title="Shared by Sharky with every player">★</span></td><td>${Object.entries(shared[n].fits || {}).map(([r, m]) => `${escapeHtml(r)}: <code>${escapeHtml(ffFormulaText(m))}</code>`).join(' · ')}</td></tr>`).join('');
+        return `<details class="sa-dd" open><summary><span class="sa-dd-name">Known formulas (${FF_BUILTIN.length + Object.keys(shared).length})</span></summary>
+            <table class="sa-table"><tbody>${FF_BUILTIN.map(([n, t]) => `<tr><td style="white-space:nowrap">${escapeHtml(n)}</td><td>${escapeHtml(t)}</td></tr>`).join('')}${sharedRows}</tbody></table>
+            <div style="font-size:10px; color:var(--muted)">★ = found with the Formula Finder and shared by Sharky with every player (cost of level k).</div></details>
+            <details class="sa-dd" open><summary><span class="sa-dd-name">Not known yet (${facUnknown.length + resUnknown.length + FF_OPEN.length})</span></summary>
+            <div style="font-size:11px; margin:4px 0"><b>Facility costs</b> (from your Facilities scans): ${facUnknown.length ? facUnknown.map(escapeHtml).join(', ') : 'none — or scan Facilities'}</div>
+            <div style="font-size:11px; margin:4px 0"><b>Research costs</b> (shown as ??? in the Research calculator): ${resUnknown.length ? resUnknown.map(escapeHtml).join(', ') : 'none — or scan Research'}</div>
+            <div style="font-size:11px; margin:4px 0"><b>Other</b>: ${FF_OPEN.map(escapeHtml).join(' · ')}</div>
+            <div style="font-size:10px; color:var(--muted)">Facility costs can be found below: open the facility in the game and change Upgrade amount.</div></details>
+            <div class="sa-label" style="margin-top:8px">Your Formula Finder results</div>`;
+    }
     function renderFormulaFinder() {
         const view = document.getElementById('sa-ff-view'); if (!view) return;
         const all = ffLoad(), names = Object.keys(all).sort();
-        if (!names.length) { view.innerHTML = '<div class="sa-empty">Nothing yet. In the game, open a facility\'s upgrade window and set Upgrade amount to 1, 2, 3, 5, 10, 20, 50, 100… SharkBot saves each one here.</div>'; return; }
+        if (!names.length) { view.innerHTML = ffHubHtml() + '<div class="sa-empty">Nothing yet. In the game, open a facility\'s upgrade window and set Upgrade amount to 1, 2, 3, 5, 10, 20, 50, 100… SharkBot saves each one here.</div>'; return; }
         const f = v => v == null ? '—' : escapeHtml(fmt(v));
-        view.innerHTML = names.map(nm => {
+        const canShare = !!adminCreds && adminOwner !== false;
+        view.innerHTML = ffHubHtml() + names.map(nm => {
             const list = all[nm], res = Array.from(new Set(list.flatMap(x => Object.keys(x.costs))));
             const fits = res.map(r => { const pts = list.map(x => ({ S: x.from, E: x.to, T: x.costs[r] || 0 })); return [r, ffFitRound(pts), pts]; });
             return `<details class="sa-dd" open><summary><span class="sa-dd-name">${escapeHtml(nm)} <span style="color:var(--muted)">(${list.length} points)</span></span></summary>
@@ -9188,9 +9226,24 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 <table class="sa-table" style="margin-top:4px"><thead><tr><th>From → to</th>${res.map(r => `<th class="sa-num">${escapeHtml(r)}</th>`).join('')}<th></th></tr></thead><tbody>
                 ${list.map((x, i) => `<tr><td>${x.from} → ${x.to}</td>${res.map(r => `<td class="sa-num">${f(x.costs[r])}</td>`).join('')}<td><button class="sa-btn sa-ff-del" data-n="${escapeHtml(nm)}" data-i="${i}" style="margin:0">✕</button></td></tr>`).join('')}
                 </tbody></table>
-                <button class="sa-btn sa-ff-clear" data-n="${escapeHtml(nm)}" style="margin-top:4px">Clear ${escapeHtml(nm)}</button></details>`;
+                <button class="sa-btn sa-ff-clear" data-n="${escapeHtml(nm)}" style="margin-top:4px">Clear ${escapeHtml(nm)}</button>
+                ${canShare ? `<button class="sa-btn sa-ff-share" data-n="${escapeHtml(nm)}" style="margin-top:4px" title="Share these formulas with every player (Known formulas)">★ Share with everyone</button>
+                    ${ffShared()[nm] ? `<button class="sa-btn sa-ff-unshare" data-n="${escapeHtml(nm)}" style="margin-top:4px">Stop sharing</button>` : ''}` : ''}</details>`;
         }).join('') + '<div style="font-size:10px; color:var(--muted); margin-top:6px">Tips: start from the same level and set Upgrade amount to 1, 2, 3, 4, 5, 10, 20, 50, 100, 200, 500 and 1,000. Turn off any cost card first. Green = matches every point; amber/red = more points needed or a different shape. Formulas aren\'t used by other calculators until Sharky adds them.</div>';
         view.querySelectorAll('.sa-ff-del').forEach(b => b.addEventListener('click', () => { const a = ffLoad(); a[b.dataset.n].splice(+b.dataset.i, 1); if (!a[b.dataset.n].length) delete a[b.dataset.n]; GM_setValue(FF_KEY, a); ffSig = ''; renderFormulaFinder(); }));
+        const share = async (nm, fits) => {
+            try { const r = await gmPost(shareUrl(), Object.assign({ action: 'setformula', user: adminCreds.user, pass: adminCreds.pass, name: nm, fits }, regIdentity()));
+                if (!r || !r.ok) throw new Error((r && r.error) || 'refused'); allianceSave(Object.assign({}, GM_getValue('sa-alliance-cfg', null) || {}, { formulas: r.formulas || {} })); }
+            catch (e) { alert('Not shared: ' + e.message); }
+            renderFormulaFinder();
+        };
+        view.querySelectorAll('.sa-ff-share').forEach(b => b.addEventListener('click', () => {
+            const list = ffLoad()[b.dataset.n] || [], res = Array.from(new Set(list.flatMap(x => Object.keys(x.costs)))), fits = {};
+            res.forEach(r => { const m = ffFitRound(list.map(x => ({ S: x.from, E: x.to, T: x.costs[r] || 0 }))); if (m) fits[r] = { kind: m.kind, off: m.off, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err }; });
+            if (!confirm(`Share the ${b.dataset.n} formulas with every player?\n\n${Object.entries(fits).map(([r, m]) => r + ': ' + ffFormulaText(m)).join('\n')}`)) return;
+            share(b.dataset.n, fits);
+        }));
+        view.querySelectorAll('.sa-ff-unshare').forEach(b => b.addEventListener('click', () => { if (confirm(`Stop sharing the ${b.dataset.n} formulas?`)) share(b.dataset.n, null); }));
         view.querySelectorAll('.sa-ff-clear').forEach(b => b.addEventListener('click', () => { if (!confirm(`Delete every saved point for ${b.dataset.n}?`)) return; const a = ffLoad(); delete a[b.dataset.n]; GM_setValue(FF_KEY, a); ffSig = ''; renderFormulaFinder(); }));
     }
     function renderPassive() {
