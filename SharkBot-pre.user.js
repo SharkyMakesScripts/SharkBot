@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.31
+// @version      4.2.32
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.31';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.32';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -8845,12 +8845,12 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const tot = rows.reduce((t, r) => t + (r.known ? r.eq : 0), 0);
         return `<div class="sa-label" style="margin-top:8px">All holders (${rows.length}) · equity you can edit</div>
             <div style="font-size:10px; color:var(--muted); margin-bottom:4px">Equity = 90% of what they bought − what they sold (trades log). Type an <b>equity</b> to replace it, or a <b>+ / −</b> amount to add or take off (e.g. <code>5 Qi</code>, <code>-2.5 Qi</code>). Clear a box to undo. Used in every table here.</div>
-            <div style="overflow-x:auto"><table class="sa-table"><thead><tr><th>Player</th><th class="sa-num">Shares</th><th class="sa-num">Bought</th><th class="sa-num">Sold</th><th class="sa-num">From trades</th><th>Equity</th><th>+ / −</th><th class="sa-num">Equity used</th></tr></thead><tbody>
-            ${rows.map(r => `<tr><td>${escapeHtml(r.name)}</td><td class="sa-num">${f(r.shares)}</td><td class="sa-num">${r.b ? f(r.b) : '—'}</td><td class="sa-num">${r.s ? f(r.s) : '—'}</td><td class="sa-num">${r.b || r.s ? f(r.calc) : '—'}</td>
+            <div style="overflow-x:auto"><table class="sa-table"><thead><tr><th>Player</th><th class="sa-num" title="From the TRAP manager or Top Holders">Shares</th><th class="sa-num" title="Shares bought − sold in the trades log (since v4.2.32)">Shares (trades)</th><th class="sa-num">Bought</th><th class="sa-num">Sold</th><th class="sa-num">From trades</th><th>Equity</th><th>+ / −</th><th class="sa-num">Equity used</th></tr></thead><tbody>
+            ${rows.map(r => `<tr><td>${escapeHtml(r.name)}</td><td class="sa-num">${f(r.shares)}</td><td class="sa-num">${r.bq || r.sq ? f(r.bq - r.sq) : '—'}</td><td class="sa-num">${r.b ? f(r.b) : '—'}</td><td class="sa-num">${r.s ? f(r.s) : '—'}</td><td class="sa-num">${r.b || r.s ? f(r.calc) : '—'}</td>
                 <td><input class="sa-tt-ed" data-who="${escapeHtml(r.name)}" data-k="eq" value="${r.ov != null ? escapeHtml(fmt(r.ov)) : ''}" placeholder="auto" style="width:80px" /></td>
                 <td><input class="sa-tt-ed" data-who="${escapeHtml(r.name)}" data-k="adj" value="${r.adj ? escapeHtml((r.adj > 0 ? '+' : '') + fmt(r.adj)) : ''}" placeholder="0" style="width:80px" /></td>
                 <td class="sa-num"><b>${r.known ? f(r.eq) : '—'}</b>${r.edited ? ' <span style="color:var(--accent)" title="Edited by you">✎</span>' : ''}</td></tr>`).join('')}
-            <tr class="sa-stmt-total"><td>Total</td><td colspan="6"></td><td class="sa-num"><b>${f(tot)}</b></td></tr></tbody></table></div>`;
+            <tr class="sa-stmt-total"><td>Total</td><td class="sa-num">${f(rows.reduce((t, r) => t + (r.shares || 0), 0))}${d.info && d.info.shares != null ? ` <span style="color:var(--muted)">of ${f(d.info.shares)}</span>` : ''}</td><td class="sa-num"><b>${f(rows.reduce((t, r) => t + r.bq - r.sq, 0))}</b></td><td colspan="5"></td><td class="sa-num"><b>${f(tot)}</b></td></tr></tbody></table></div>`;
     }
     function ttStepHtml(d) {
         const f = v => v == null || !isFinite(v) ? '—' : escapeHtml(fmt(v)), days = x => !isFinite(x) || x == null ? '—' : x <= 0 ? 'now' : x < 10 ? x.toFixed(1) + ' d' : Math.round(x).toLocaleString() + ' d';
@@ -8869,9 +8869,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             h += `<table class="sa-table"><tbody>
                 <tr><td title="Shares in every Buy − every Sell in the trades log">Total shares from trades</td><td class="sa-num"><b>${f(tq)}</b> <span style="color:var(--muted)">(${tr.length} players)</span></td></tr>
                 <tr><td>Game's Total Shares</td><td class="sa-num">${game != null ? f(game) : '— (open Info)'}${game != null && tq !== game ? ` <span style="color:var(--warn)" title="Trades SharkBot didn't see, or shares made another way">(${tq > game ? '+' : ''}${escapeHtml(fmt(tq - game))} vs trades)</span>` : ''}</td></tr></tbody></table>
-                ${tr.length ? `<table class="sa-table" style="margin-top:4px"><thead><tr><th>Player</th><th class="sa-num">Bought</th><th class="sa-num">Sold</th><th class="sa-num">Shares</th><th class="sa-num">Of total</th></tr></thead><tbody>
-                ${tr.sort((a, b) => (b.bq - b.sq) - (a.bq - a.sq)).map(r => `<tr><td>${escapeHtml(r.name)}</td><td class="sa-num">${f(r.bq)}</td><td class="sa-num">${r.sq ? f(r.sq) : '—'}</td><td class="sa-num"><b>${f(r.bq - r.sq)}</b></td><td class="sa-num">${tq > 0 ? (100 * (r.bq - r.sq) / tq).toFixed(2) + '%' : '—'}</td></tr>`).join('')}</tbody></table>` : ''}
-                <div style="font-size:10px; color:var(--muted); margin:3px 0 8px">Open Trades to log the buys, and the Earning report once earnings start.</div>`;
+                <div style="font-size:10px; color:var(--muted); margin:3px 0 8px">Each player's shares are in All holders below. Open Trades to log the buys, and the Earning report once earnings start.</div>`;
         }
         else if (step === 'breakeven' || step === 'profit') {
             const pct = lost > 0 ? Math.min(100, 100 * earned / lost) : 100;
