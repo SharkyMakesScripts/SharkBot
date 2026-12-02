@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.39
+// @version      4.2.40
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.39';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.40';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9167,7 +9167,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
     function ffFormulaText(m) {
         if (!m) return '—';
-        const n = v => Math.abs(v) >= 1e4 || (Math.abs(v) < 0.01 && v !== 0) ? String(Number(v.toPrecision(4)).toExponential()).replace('e+', 'e') : String(Number(v.toPrecision(4)));
+        // Big numbers in the game's units (800 M, 1.2 T) since v4.2.40
+        const n = v => Math.abs(v) >= 1e4 ? fmt(Number(v.toPrecision(4))).replace(/\.0+(?=\s|$)/, '').replace(/(\.\d*?)0+(?=\s|$)/, '$1') : String(Number(v.toPrecision(4)));
         const k = m.off ? '(k−1)' : 'k';
         if (m.kind === 'pow') return `${m.a ? n(m.a) + ' + ' : ''}${n(m.b)} · ${k}^${m.p}`;
         return `${n(m.a)} · ${m.r.toFixed(3)}^${k}`;
