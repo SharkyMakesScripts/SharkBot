@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.22
+// @version      4.2.24
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.22';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.24';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -6474,6 +6474,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
 
     // Admin: log in (checked by the Apps Script) and browse everyone's shared data
     var setPublicArmed = false, adminPublic = null, adminPre = null, publicMsg = '', adminAutoTried = false, relockArmed = false, relockMsg = '', suggestMsg = '';
+    var adminOwner = true;   // can this copy change managed investments? (from the admin login, since v4.2.23)
     var adminCreds = null, adminData = null, adminUsers = null, adminResetArmed = null, adminSelfNote = '', adminPullAt = null, adminPullMsg = '', adminPullTimer = null;
     function renderAdmin() {
         const view = document.getElementById('sa-admin-view');
@@ -6496,7 +6497,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 try {
                     const r = await gmPost(u, Object.assign({ action: 'admin', user: adminCreds.user, pass: adminCreds.pass, version: VERSION }, regIdentity()));
                     if (!r || !r.ok) throw new Error((r && r.error) || 'refused');
-                    adminData = r.players || []; adminDataAt = Date.now(); adminSelfNote = r.selfNote || ''; adminPullAt = r.pullAt || null; adminRequest = r.request || null; adminPublic = r.publicVersion || null; adminPre = r.preVersion || null; if (r.preVersion) updSave({ preKnown: r.preVersion }); adminTemps = r.temps || [];
+                    adminOwner = r.owner !== false; adminData = r.players || []; adminDataAt = Date.now(); adminSelfNote = r.selfNote || ''; adminPullAt = r.pullAt || null; adminRequest = r.request || null; adminPublic = r.publicVersion || null; adminPre = r.preVersion || null; if (r.preVersion) updSave({ preKnown: r.preVersion }); adminTemps = r.temps || [];
                     if (r.config) allianceSave(r.config);
                     // The Apps Script accepts the admin's own copy
                     if (r.self && r.self.status === 'accepted')
@@ -6625,7 +6626,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (!adminUsers && !mgrWaiting) { mgrWaiting = true; try { loadAdminUsers().then(() => { mgrWaiting = false; try { renderAdmin(); } catch (e) {} }); } catch (e) { mgrWaiting = false; } }
         const names = Array.from(new Set((adminUsers || []).filter(u => u.status === 'accepted' && u.username).map(u => String(u.username).trim()))).sort((x, y) => x.localeCompare(y));
         if (cur && !names.some(n => n.toLowerCase() === cur.toLowerCase())) names.unshift(cur);
-        return `<select class="sa-select sa-mg-mgr" data-id="${escapeHtml(a.id)}" data-name="${escapeHtml(a.name)}" style="width:auto">
+        return `<select class="sa-select sa-mg-mgr" ${adminOwner ? '' : 'disabled'} data-id="${escapeHtml(a.id)}" data-name="${escapeHtml(a.name)}" style="width:auto">
             <option value="">${adminUsers ? 'nobody' : 'loading players…'}</option>${names.map(n => `<option value="${escapeHtml(n)}" ${n.toLowerCase() === cur.toLowerCase() ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select>`;
     }
     function managedAdminHtml() {
@@ -6637,11 +6638,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const n = Object.keys(sm).length;
         return `<div class="sa-label" style="margin-top:10px">Managed investments (for everyone)</div>
             <div style="font-size:10px; color:var(--muted); margin-bottom:4px">Tick an investment to make it <b>Managed</b> for every player in Global → Investments and Calculators → TRAPs
-                (only typed amounts count for it). Unticked investments are unmanaged. ${n} set${mgMsg ? ` · <b>${escapeHtml(mgMsg)}</b>` : ''}</div>
+                (only typed amounts count for it). Unticked investments are unmanaged.${adminOwner ? '' : ' <b>Only the owner can change these.</b>'} ${n} set${mgMsg ? ` · <b>${escapeHtml(mgMsg)}</b>` : ''}</div>
             <input id="sa-mg-search" placeholder="Search investments" value="${escapeHtml(mgSearch)}" style="width:100%; margin-bottom:4px" />
             <div style="overflow-x:auto; max-height:260px; overflow-y:auto"><table class="sa-unit-table" data-sort-id="admin-managed">
                 <thead><tr><th>Managed</th><th>Name</th><th style="text-align:right">Equity</th><th title="The player whose SharkBot shows the TRAP tracker for this investment (since v4.2.16)">Manager</th></tr></thead>
-                <tbody>${list.map(a => `<tr><td style="text-align:center" data-sort="${sm[String(a.id).toLowerCase()] ? 1 : 0}"><input type="checkbox" class="sa-mg-tick" data-id="${escapeHtml(a.id)}" data-name="${escapeHtml(a.name)}" ${sm[String(a.id).toLowerCase()] ? 'checked' : ''} /></td>
+                <tbody>${list.map(a => `<tr><td style="text-align:center" data-sort="${sm[String(a.id).toLowerCase()] ? 1 : 0}"><input type="checkbox" class="sa-mg-tick" ${adminOwner ? '' : 'disabled'} data-id="${escapeHtml(a.id)}" data-name="${escapeHtml(a.name)}" ${sm[String(a.id).toLowerCase()] ? 'checked' : ''} /></td>
                     <td class="sa-trap-name" title="${escapeHtml(a.name + (a.desc ? '\n' + a.desc : ''))}">${escapeHtml(a.name)}</td><td class="sa-num" data-sort="${a.total}">${escapeHtml(fmt(a.total))}</td>
                     <td>${sm[String(a.id).toLowerCase()] != null ? mgrSelect(a) : ''}</td></tr>`).join('')}</tbody></table></div>`;
     }
@@ -6649,7 +6650,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         view.querySelectorAll('.sa-mg-mgr').forEach(inp => inp.addEventListener('change', async () => {
             inp.disabled = true; mgMsg = 'Saving…';
             try {
-                const r = await gmPost(shareUrl(), { action: 'setmanager', user: adminCreds.user, pass: adminCreds.pass, id: inp.dataset.id, player: inp.value.trim() });
+                const r = await gmPost(shareUrl(), Object.assign({ action: 'setmanager', user: adminCreds.user, pass: adminCreds.pass, id: inp.dataset.id, player: inp.value.trim() }, regIdentity()));
                 if (!r || !r.ok) throw new Error((r && r.error) || 'refused');
                 allianceSave(r); mgMsg = `Saved: ${inp.dataset.name} is managed by ${inp.value.trim() || 'nobody'}`;
             } catch (e) { mgMsg = 'Not saved: ' + e.message; }
@@ -6660,7 +6661,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         view.querySelectorAll('.sa-mg-tick').forEach(cb => cb.addEventListener('change', async () => {
             cb.disabled = true; mgMsg = 'Saving…';
             try {
-                const r = await gmPost(shareUrl(), { action: 'setmanaged', user: adminCreds.user, pass: adminCreds.pass, id: cb.dataset.id, name: cb.dataset.name, managed: cb.checked });
+                const r = await gmPost(shareUrl(), Object.assign({ action: 'setmanaged', user: adminCreds.user, pass: adminCreds.pass, id: cb.dataset.id, name: cb.dataset.name, managed: cb.checked }, regIdentity()));
                 if (!r || !r.ok) throw new Error((r && r.error) || 'refused');
                 allianceSave(r); mgMsg = `Saved: ${cb.dataset.name} ${cb.checked ? 'is managed for everyone' : 'is players\' choice again'}`;
             } catch (e) { mgMsg = 'Not saved: ' + e.message; }
@@ -7569,8 +7570,19 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         return c;
     }
     function allianceSave(r) {
+        // The investments this player manages (since v4.2.24): from the server's list when it sends one, otherwise worked out from
+        // the managers list (admin replies don't carry it), otherwise kept, so an admin reply never hides the TRAP tracker
+        const prevCfg = GM_getValue('sa-alliance-cfg', null) || {};
+        const mineFrom = (x) => {
+            if (Array.isArray(x.myManaged)) return x.myManaged;
+            if (x.managers && x.managedInvest) {
+                const me = String(regLoad().username || regIdentity().username || '').trim().toLowerCase();
+                if (me) return Object.keys(x.managers).filter(id => String(x.managers[id] || '').trim().toLowerCase() === me && x.managedInvest[id] != null).map(id => ({ id, name: x.managedInvest[id] }));
+            }
+            return prevCfg.myManaged || [];
+        };
         GM_setValue('sa-alliance-cfg', { allianceId: r.allianceId || '', allianceName: r.allianceName || '', allianceNames: r.allianceNames || {},
-            managedInvest: r.managedInvest || {}, managers: r.managers || {}, myManaged: Array.isArray(r.myManaged) ? r.myManaged : [], savedAt: new Date().toISOString() });
+            managedInvest: r.managedInvest || {}, managers: r.managers || prevCfg.managers || {}, myManaged: mineFrom(r), savedAt: new Date().toISOString() });
         try { renderBank(); renderTrapCalc(); renderStatements(); } catch (e) {}
         try { ttTabShow(); } catch (e) {}
     }
