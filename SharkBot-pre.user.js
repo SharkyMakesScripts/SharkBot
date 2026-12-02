@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.35
+// @version      4.2.36
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.35';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.36';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -8859,24 +8859,20 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const tax = r ? (r.taxTotal != null ? r.taxTotal : (r.taxes || []).reduce((t, x) => t + (x.amt || 0), 0)) : null;
         const intDay = r && perDay && r.interest != null ? r.interest * perDay : null, taxDay = perDay && tax != null ? tax * perDay : null;
         const tot = rows.reduce((t, x) => t + x.eq, 0), totNow = rows.reduce((t, x) => t + x.now, 0), totWas = rows.reduce((t, x) => t + was(x), 0);
-        const col = (label, all, fn, cls) => `<tr><th style="text-align:right; white-space:nowrap">${label}</th><td class="sa-num ${cls || ''}" style="font-weight:bold">${all}</td>${rows.map(x => `<td class="sa-num ${cls || ''}">${fn(x)}</td>`).join('')}</tr>`;
+        const cs = 'white-space:nowrap; padding:2px 8px';
+        const col = (label, all, fn, cls) => `<tr><th style="text-align:right; ${cs}">${label}</th><td class="sa-num ${cls || ''}" style="font-weight:bold; ${cs}">${all}</td>${rows.map(x => `<td class="sa-num ${cls || ''}" style="${cs}">${fn(x)}</td>`).join('')}</tr>`;
         const share = x => tot > 0 ? x.eq / tot : 0;
         let h = `<div class="sa-label" style="margin-top:8px">Holders (${rows.length})</div>
             <div style="overflow-x:auto"><table class="sa-table" style="width:auto"><tbody>
-            <tr><th style="text-align:right">PLAYER</th><th style="text-align:right">ALL</th>${rows.map(x => `<th style="text-align:right; white-space:nowrap">${escapeHtml(x.name)}${x.edited ? ' ✎' : ''}</th>`).join('')}</tr>
+            <tr><th style="text-align:right; ${cs}">PLAYER</th><th style="text-align:right; ${cs}">ALL</th>${rows.map(x => `<th style="text-align:right; ${cs}">${escapeHtml(x.name)}${x.edited ? ' ✎' : ''}</th>`).join('')}</tr>
             ${col('INVESTED', f(totWas), x => f(was(x)))}
             ${col('STAKE', tot > 0 ? '100.00%' : '—', x => (100 * share(x)).toFixed(2) + '%')}
             ${col('INTEREST /day', f(intDay), x => intDay != null ? f(intDay * share(x)) : '—')}
-            ${col('TAXES /day', f(taxDay), x => taxDay != null ? f(taxDay * share(x)) : '—')}
-            ${col('REAL INT /day', intDay != null && taxDay != null ? f(intDay - taxDay) : '—', x => intDay != null && taxDay != null ? f((intDay - taxDay) * share(x)) : '—', 'sa-diff-pos')}
             <tr><td colspan="${rows.length + 2}" style="height:6px"></td></tr>
             ${col('NEW', f(totNow), x => f(x.now), 'sa-ledger-new')}
             ${col('CHANGE', f(totNow - totWas), x => f(x.now - was(x)))}
-            ${col('TAX', f(0), () => f(0))}
-            ${col('REAL CHANGE', f(totNow - totWas), x => f(x.now - was(x)))}
-            ${col('ADJUSTED', f(totWas + (totNow - totWas)), x => f(was(x) + (x.now - was(x))), 'sa-ledger-new')}
             </tbody></table></div>
-            <div style="font-size:10px; color:var(--muted); margin:3px 0 6px">Invested = each holder's equity at the last snapshot${last ? ` (${escapeHtml(new Date(last.at).toLocaleString())})` : ' (no snapshot yet, so today\'s)'}. New = their equity now: the game's total equity split by their part (90% bought − sold, or your edit). Change = New − Invested; Tax = 0 (no manager fees); Adjusted = Invested + Real change. Interest and taxes from the Earning report${r ? `, ${escapeHtml(agoText(r.savedAt))}` : ' (open it)'}.</div>`;
+            <div style="font-size:10px; color:var(--muted); margin:3px 0 6px">Invested = each holder's equity at the last snapshot${last ? ` (${escapeHtml(new Date(last.at).toLocaleString())})` : ' (no snapshot yet, so today\'s)'}. New = their equity now: the game's total equity split by their part (90% bought − sold, or your edit). Change = New − Invested. Interest from the Earning report${r ? `, ${escapeHtml(agoText(r.savedAt))}` : ' (open it)'}.</div>`;
         // History
         const snaps = d.snaps || [], names = Array.from(new Set(rows.map(x => x.name).concat(...snaps.map(sn => Object.keys(sn.eq || {})))));
         h += `<div style="display:flex; gap:8px; align-items:center; margin-top:6px"><div class="sa-label" style="margin:0">History (${snaps.length})</div>
