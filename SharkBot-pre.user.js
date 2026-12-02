@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.32
+// @version      4.2.33
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.32';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.33';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -8816,8 +8816,10 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // The same trade read again later (since v4.2.27): same player, direction, amount and price, at a time within the game's rounding.
     // "1 day ago" or "5 hours ago" only says the day or hour, so the allowed gap grows with the trade's age (10%, at least 3 minutes, a day for "days")
     function ttSameTrade(o, t) {
-        if (o.who !== t.who || o.qty !== t.qty || o.dir !== t.dir || Math.abs(o.price - t.price) > Math.abs(t.price) * 1e-6) return false;
-        const age = Math.max(0, Date.now() - Math.min(o.at, t.at)), tol = Math.max(180e3, age * 0.1, age > 86400e3 ? 86400e3 : 0);
+        if (o.who !== t.who || o.qty !== t.qty || o.dir !== t.dir || Math.abs(o.price - t.price) > Math.abs(t.price) * 1e-9) return false;
+        // Since v4.2.33: the share price changes every tick, so the same exact price per share is almost always the same trade;
+        // the times the game shows drift a lot between visits ("9 h" then "7 h"), so allow half the trade's age (at least 3 min, a day for "days")
+        const age = Math.max(0, Date.now() - Math.min(o.at, t.at)), tol = Math.max(180e3, age * 0.5, age > 86400e3 ? 86400e3 : 0);
         return Math.abs(o.at - t.at) <= tol;
     }
     function ttDedupe(list) { const out = []; (list || []).slice().sort((a, b) => b.at - a.at).forEach(t => { if (!out.some(o => ttSameTrade(o, t))) out.push(t); }); return out; }
