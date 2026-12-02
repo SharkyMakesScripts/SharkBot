@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.42
+// @version      4.2.44
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.42';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.44';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9125,12 +9125,19 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             cands.push({ kind: 'exp', off: 1 - m.off, r, a: nice(a2, sa), simple: sa });
         }
         const tol = Math.max(0.005, (m.err || 0) * 1.2);
+        // Rounded levels can match exactly: prefer a candidate that hits every point to the unit
+        const exact = cands.find(c => pts.every(q => Math.abs(ffEval(c, q.S, q.E) - q.T) <= Math.max(0.5, Math.abs(q.T) * 1e-4)));
+        if (exact) { exact.err = errOf(exact); exact.outliers = out; exact.exact = true; return exact; }
         const ok = cands.map(c => Object.assign(c, { err: errOf(c) })).filter(c => c.err <= tol).sort((x, y) => x.simple - y.simple || x.err - y.err);
         const best = ok[0] || Object.assign(m, { err: errOf(m) });
         best.outliers = out;
         return best;
     }
+    // The game rounds each level's cost to a whole number (since v4.2.44): short ranges add the rounded levels one by one;
+    // long ones use the smooth sum, where rounding no longer matters
+    function ffLevel(m, k) { const j = k - m.off; return m.kind === 'pow' ? m.a + m.b * Math.pow(j, m.p) : m.a * Math.pow(m.r, j); }
     function ffEval(m, S, E) {
+        if (E - S <= 5000) { let t = 0; for (let k = S + 1; k <= E; k++) t += Math.round(ffLevel(m, k)); return t; }
         const lo = S + 1 - m.off, hi = E - m.off;
         if (m.kind === 'pow') return m.a * (E - S) + m.b * sumPowQuick(lo, hi, m.p);
         const n = hi - lo + 1; return n <= 0 ? 0 : m.a * Math.pow(m.r, lo) * (Math.pow(m.r, n) - 1) / (m.r - 1);
@@ -9227,9 +9234,18 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         view.innerHTML = ffHubHtml() + names.map(nm => {
             const list = all[nm], res = Array.from(new Set(list.flatMap(x => Object.keys(x.costs))));
             const fits = res.map(r => { const pts = list.map(x => ({ S: x.from, E: x.to, T: x.costs[r] || 0 })); return [r, ffFitRound(pts), pts]; });
+            const sh = (ffShared()[nm] || {}).fits || null;
+            // Compared with the shared formula (since v4.2.43): the cost of one level at a few levels, yours vs the server's
+            const lvl = (m, k) => ffEval(m, k - 1, k);
+            const cmp = (r, m) => { const sm = sh && sh[r]; if (!sh) return '';
+                if (!sm) return '<span style="color:var(--warn)">not in the shared formula</span>';
+                if (!m) return '';
+                const same = ffFormulaText(sm) === ffFormulaText(m); if (same) return '<span style="color:var(--pos)">same as shared ★</span>';
+                const diffs = [10, 100, 1000, 10000].map(k => { const a = lvl(m, k), b = lvl(sm, k); return b ? `L${k.toLocaleString()}: ${a >= b ? '+' : ''}${(100 * (a - b) / b).toFixed(1)}%` : ''; }).filter(Boolean);
+                return `<span style="color:var(--neg)">differs from shared ★</span> <code>${escapeHtml(ffFormulaText(sm))}</code><br><span style="color:var(--muted)">yours vs shared, one level: ${escapeHtml(diffs.join(' · '))}</span>`; };
             return `<details class="sa-dd" open><summary><span class="sa-dd-name">${escapeHtml(nm)} <span style="color:var(--muted)">(${list.length} points)</span></span></summary>
-                <table class="sa-table"><thead><tr><th>Resource</th><th title="Cost of one level k (k = the level you reach; (k−1) = the level before)">Cost of level k</th><th class="sa-num" title="Largest difference from a saved total">Fit</th></tr></thead><tbody>
-                ${fits.map(([r, m]) => `<tr><td>${escapeHtml(r)}</td><td><code>${escapeHtml(ffFormulaText(m))}</code></td><td class="sa-num" style="color:${!m ? 'var(--muted)' : m.err < 0.005 ? 'var(--pos)' : m.err < 0.02 ? 'var(--warn)' : 'var(--neg)'}">${m ? (m.err < 0.005 ? 'matches' + (m.err > 0.0001 ? ` (${(100 * m.err).toFixed(2)}%, display rounding)` : '') : (100 * m.err).toFixed(2) + '% off') + (list.length < 5 ? ' · few points, add more' : '') + (m.outliers && m.outliers.length ? ` · set aside: ${m.outliers.map(q => q.S + '→' + q.E).join(', ')} (doesn't fit the rest; capped by the game?)` : '') : 'need 2+ points'}</td></tr>`).join('')}
+                <table class="sa-table"><thead><tr><th>Resource</th><th title="Cost of one level k (k = the level you reach; (k−1) = the level before)">Cost of level k</th><th class="sa-num" title="Largest difference from a saved total">Fit</th>${sh ? '<th>Shared formula</th>' : ''}</tr></thead><tbody>
+                ${fits.map(([r, m]) => `<tr><td>${escapeHtml(r)}</td>${''}<td><code>${escapeHtml(ffFormulaText(m))}</code></td><td class="sa-num" style="color:${!m ? 'var(--muted)' : m.err < 0.005 ? 'var(--pos)' : m.err < 0.02 ? 'var(--warn)' : 'var(--neg)'}">${m ? (m.exact ? 'exact (whole numbers per level)' : m.err < 0.005 ? 'matches' + (m.err > 0.0001 ? ` (${(100 * m.err).toFixed(2)}%, display rounding)` : '') : (100 * m.err).toFixed(2) + '% off') + (list.length < 5 ? ' · few points, add more' : '') + (m.outliers && m.outliers.length ? ` · set aside: ${m.outliers.map(q => q.S + '→' + q.E).join(', ')} (doesn't fit the rest; capped by the game?)` : '') : 'need 2+ points'}</td>${sh ? `<td style="font-size:10px">${cmp(r, m)}</td>` : ''}</tr>`).join('')}
                 </tbody></table>
                 <table class="sa-table" style="margin-top:4px"><thead><tr><th>From → to</th>${res.map(r => `<th class="sa-num">${escapeHtml(r)}</th>`).join('')}<th></th></tr></thead><tbody>
                 ${list.map((x, i) => `<tr><td>${x.from} → ${x.to}</td>${res.map(r => `<td class="sa-num">${f(x.costs[r])}</td>`).join('')}<td><button class="sa-btn sa-ff-del" data-n="${escapeHtml(nm)}" data-i="${i}" style="margin:0">✕</button></td></tr>`).join('')}
@@ -9237,7 +9253,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 <button class="sa-btn sa-ff-clear" data-n="${escapeHtml(nm)}" style="margin-top:4px">Clear ${escapeHtml(nm)}</button>
                 ${canShare ? `<button class="sa-btn sa-ff-share" data-n="${escapeHtml(nm)}" style="margin-top:4px" title="Share these formulas with every player (Known formulas)">★ Share with everyone</button>
                     ${ffShared()[nm] ? `<button class="sa-btn sa-ff-unshare" data-n="${escapeHtml(nm)}" style="margin-top:4px">Stop sharing</button>` : ''}` : ''}</details>`;
-        }).join('') + '<div style="font-size:10px; color:var(--muted); margin-top:6px">Tips: start from the same level and set Upgrade amount to 1, 2, 3, 4, 5, 10, 20, 50, 100, 200, 500 and 1,000. Turn off any cost card first. Green = matches every point; amber/red = more points needed or a different shape. Formulas aren\'t used by other calculators until Sharky adds them.</div>';
+        }).join('') + `<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px">
+                <button class="sa-btn" id="sa-ff-clearknown" title="Delete your saved points for facilities whose formula is already shared">Delete results already known (★)</button>
+                <button class="sa-btn sa-btn-danger" id="sa-ff-clearall">Delete all my results</button></div>` + '<div style="font-size:10px; color:var(--muted); margin-top:6px">Tips: start from the same level and set Upgrade amount to 1, 2, 3, 4, 5, 10, 20, 50, 100, 200, 500 and 1,000. Turn off any cost card first. Green = matches every point; amber/red = more points needed or a different shape. Formulas aren\'t used by other calculators until Sharky adds them.</div>';
         view.querySelectorAll('.sa-ff-del').forEach(b => b.addEventListener('click', () => { const a = ffLoad(); a[b.dataset.n].splice(+b.dataset.i, 1); if (!a[b.dataset.n].length) delete a[b.dataset.n]; GM_setValue(FF_KEY, a); ffSig = ''; renderFormulaFinder(); }));
         const share = async (nm, fits) => {
             try { const r = await gmPost(shareUrl(), Object.assign({ action: 'setformula', user: adminCreds.user, pass: adminCreds.pass, name: nm, fits }, regIdentity()));
@@ -9252,6 +9270,13 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             share(b.dataset.n, fits);
         }));
         view.querySelectorAll('.sa-ff-unshare').forEach(b => b.addEventListener('click', () => { if (confirm(`Stop sharing the ${b.dataset.n} formulas?`)) share(b.dataset.n, null); }));
+        view.querySelector('#sa-ff-clearall')?.addEventListener('click', () => { if (!confirm('Delete every Formula Finder result saved on this computer? Shared formulas (★) stay.')) return; GM_setValue(FF_KEY, {}); ffSig = ''; renderFormulaFinder(); });
+        view.querySelector('#sa-ff-clearknown')?.addEventListener('click', () => {
+            const a = ffLoad(), known = Object.keys(a).filter(n => ffShared()[n]);
+            if (!known.length) { alert('None of your results are shared formulas yet.'); return; }
+            if (!confirm(`Delete your saved points for ${known.join(', ')}? Their shared formulas (★) stay.`)) return;
+            known.forEach(n => delete a[n]); GM_setValue(FF_KEY, a); ffSig = ''; renderFormulaFinder();
+        });
         view.querySelectorAll('.sa-ff-clear').forEach(b => b.addEventListener('click', () => { if (!confirm(`Delete every saved point for ${b.dataset.n}?`)) return; const a = ffLoad(); delete a[b.dataset.n]; GM_setValue(FF_KEY, a); ffSig = ''; renderFormulaFinder(); }));
     }
     function renderPassive() {
