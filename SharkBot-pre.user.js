@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.18
+// @version      4.2.22
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.18';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.22';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -5534,6 +5534,18 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const c = step(pool); pool -= c; spent += c;
         }
         for (let i = 0; i < 40; i++) { const c = step(pool); if (!c) break; pool -= c; spent += c; }
+        // Why the plan stopped (since v4.2.21): a material with no market buy price once your own stock runs out, or a next level
+        // that costs more than what's left
+        const stops = [];
+        st.forEach(s => {
+            if (!s.o.hasGain && !force) return;
+            const nx = costTo(s, s.E + 1);
+            if (nx === Infinity) {
+                const a = s.o.cum(s.E), b = s.o.cum(s.E + 1);
+                const miss = Object.keys(b.mats).filter(n => (used[n] || 0) - (a.mats[n] || 0) + b.mats[n] > (stock[n] || 0) && price(n, 'buy') == null);
+                stops.push(`${s.o.label}: needs more ${miss.join(', ') || 'materials'} than you hold, and the Market has no buy price for ${miss.length > 1 ? 'them' : 'it'} (scan Market)`);
+            } else if (Number.isFinite(nx) && nx > capital - spent) stops.push(`${s.o.label}: the next level costs ${fmt(nx)}, more than what's left`);
+        });
         const rows = st.filter(s => s.E > s.o.L0).map(s => ({
             o: s.o, E: s.E, levels: s.E - s.o.L0, spent: s.spent, gain: s.o.gain(s.E),
             mats: s.o.cum(s.E).mats,
@@ -5542,7 +5554,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         rows.forEach(r => { r.tCost = (r.tCost || 0) * yourShare; r.tYour = r.tTurns * yourShare; r.tFree = r.tTurns - r.tYour; r.tDays = rateT && r.tTurns > 0 ? r.tTurns / rateT : 0; r.be = rampBreakeven(r.spent, r.tCost, r.gain, r.tDays); r.beC = rampBreakeven(r.spent, 0, r.gain, r.tDays); r.p30 = rampProfit(r.spent, r.tCost, r.gain, r.tDays, 30); });
         const tTurns = rows.reduce((t, r) => t + r.tTurns, 0), tCost = rows.reduce((t, r) => t + r.tCost, 0), gain = rows.reduce((t, r) => t + r.gain, 0);
         const tDays = rateT && tTurns > 0 ? tTurns / rateT : 0, tYour = tTurns * yourShare;   // training happens one after another
-        return { rows, spent, left: capital - spent, gain, used, tTurns, tCost, tDays, tpdT, tYour, free: FREE,
+        return { rows, spent, left: capital - spent, stops, gain, used, tTurns, tCost, tDays, tpdT, tYour, free: FREE,
                  be: rampBreakeven(spent, tCost, gain, tDays), beC: rampBreakeven(spent, 0, gain, tDays), p30: rampProfit(spent, tCost, gain, tDays, 30) };
     }
 
@@ -5583,6 +5595,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (plan.rows.length > 1) out.push(`Total: instant ${fmt(plan.spent)}` + (plan.tTurns > 0 ? ` · future ${exT(plan.tTurns)} turns' worth of training (${exT(plan.tYour)} of your turns${plan.tDays ? `, ${dd(plan.tDays)}` : ''})${plan.tCost > 0 ? `, worth ${fmt(plan.tCost)}` : ''}` : ''),
             `  +${fmt(plan.gain)} credits/day` + (plan.gain > 0 ? ` · breaks even after ${dd(plan.be)}` : ''));
         if (plan.left > 0) out.push(`Left over: ${fmt(plan.left)}`);
+        if (plan.left > 0 && plan.stops && plan.stops.length) plan.stops.forEach(m => out.push('  Stopped: ' + m));
         return out;
     }
 
@@ -6522,7 +6535,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 <select class="sa-select" id="sa-adm-channel" style="width:auto"><option value="public" ${GM_getValue('sa-update-channel', 'public') !== 'pre' ? 'selected' : ''}>Public</option><option value="pre" ${GM_getValue('sa-update-channel', 'public') === 'pre' ? 'selected' : ''}>Pre-release</option></select>
                 <span style="color:var(--muted)">Public: v${escapeHtml(adminPublic || updLoad().publicVersion || '?')}${adminPre ? ` · newest: v${escapeHtml(adminPre)}` : ''}</span>
                 ${adminPublic && verLess(adminPublic, VERSION) ? `<button class="sa-btn" id="sa-adm-setpublic" style="margin:0" title="Everyone may then run v${escapeHtml(VERSION)}; until then it's an admin-only pre-release">Make v${escapeHtml(VERSION)} public</button>` : ''}${publicMsg ? `<span class="sa-slot-meta">${escapeHtml(publicMsg)}</span>` : ''}</div>
-            <div style="margin-bottom:6px"><button class="sa-btn" id="sa-adm-suggest" style="margin:0; width:100%" title="Players on an older version get a pop-up within a minute suggesting the update (once each)">⇧ Suggest update to v${escapeHtml(updLoad().latest || VERSION)}</button>${suggestMsg ? `<div class="sa-slot-meta">${escapeHtml(suggestMsg)}</div>` : ''}</div>
+            <div style="margin-bottom:6px"><button class="sa-btn" id="sa-adm-suggest" style="margin:0; width:100%" title="Players on a version older than the public release get a pop-up within a minute suggesting it (once each). Pre-releases are never suggested.">⇧ Suggest update to v${escapeHtml(adminPublic || updLoad().publicVersion || '?')} (public)</button>${suggestMsg ? `<div class="sa-slot-meta">${escapeHtml(suggestMsg)}</div>` : ''}</div>
             <div style="margin-bottom:6px"><button class="sa-btn sa-btn-danger" id="sa-adm-relock" style="margin:0; width:100%" title="Every player's SharkBot locks within a minute and asks for their password again (Remember me included). Admin copies aren't affected.">🔒 Make everyone re-enter their password</button>${relockMsg ? `<div class="sa-slot-meta">${escapeHtml(relockMsg)}</div>` : ''}</div>
             ${(() => { const c = clearCandidates(); return `<div style="margin-bottom:6px"><button class="sa-btn sa-btn-danger" id="sa-adm-clear" style="margin:0; width:100%" ${c.names.length ? '' : 'disabled'}
                 title="Removes them from the Players and Alliances lists for every admin (not their registration or shared data). Players we have data on are kept. A cleared player comes back when seen online or on the highscore again.">${
@@ -6565,7 +6578,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         });
         view.querySelector('#sa-adm-suggest').addEventListener('click', async () => {
             try { const r = await gmPost(shareUrl(), Object.assign({ action: 'suggestupdate', user: adminCreds.user, pass: adminCreds.pass, version: VERSION }, regIdentity()));
-                  suggestMsg = r && r.ok ? `Suggested v${r.suggest.version} at ${new Date(r.suggest.at).toLocaleTimeString()}: open SharkBots on older versions see a pop-up within a minute.` : 'Failed: ' + ((r && r.error) || 'no answer');
+                  suggestMsg = r && r.ok ? `Suggested v${r.suggest.version} at ${new Date(r.suggest.at).toLocaleTimeString()}: every copy older than that gets the pop-up the next time it runs (open copies within a minute).` : 'Failed: ' + ((r && r.error) || 'no answer');
             } catch (e) { suggestMsg = 'Failed: ' + e.message; }
             renderAdmin();
         });
@@ -6605,6 +6618,16 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
     // Managed investments for everyone (since v3.3.0): ticked = Managed (overrides every player's tick), unticked = players choose
     var mgSearch = '', mgMsg = '';
+    // Manager picker (since v4.2.22): only accepted SharkBot players (Admin → Users), so the tracker goes to someone who runs SharkBot
+    var mgrWaiting = false;
+    function mgrSelect(a) {
+        const id = String(a.id).toLowerCase(), cur = ((GM_getValue('sa-alliance-cfg', null) || {}).managers || {})[id] || '';
+        if (!adminUsers && !mgrWaiting) { mgrWaiting = true; try { loadAdminUsers().then(() => { mgrWaiting = false; try { renderAdmin(); } catch (e) {} }); } catch (e) { mgrWaiting = false; } }
+        const names = Array.from(new Set((adminUsers || []).filter(u => u.status === 'accepted' && u.username).map(u => String(u.username).trim()))).sort((x, y) => x.localeCompare(y));
+        if (cur && !names.some(n => n.toLowerCase() === cur.toLowerCase())) names.unshift(cur);
+        return `<select class="sa-select sa-mg-mgr" data-id="${escapeHtml(a.id)}" data-name="${escapeHtml(a.name)}" style="width:auto">
+            <option value="">${adminUsers ? 'nobody' : 'loading players…'}</option>${names.map(n => `<option value="${escapeHtml(n)}" ${n.toLowerCase() === cur.toLowerCase() ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select>`;
+    }
     function managedAdminHtml() {
         const api = investApiLoad(), sm = serverManaged();
         if (!api) { fetchInvestments(false); return `<div class="sa-label" style="margin-top:10px">Managed investments</div><div class="sa-empty">Loading the game's investment list…</div>`; }
@@ -6620,8 +6643,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 <thead><tr><th>Managed</th><th>Name</th><th style="text-align:right">Equity</th><th title="The player whose SharkBot shows the TRAP tracker for this investment (since v4.2.16)">Manager</th></tr></thead>
                 <tbody>${list.map(a => `<tr><td style="text-align:center" data-sort="${sm[String(a.id).toLowerCase()] ? 1 : 0}"><input type="checkbox" class="sa-mg-tick" data-id="${escapeHtml(a.id)}" data-name="${escapeHtml(a.name)}" ${sm[String(a.id).toLowerCase()] ? 'checked' : ''} /></td>
                     <td class="sa-trap-name" title="${escapeHtml(a.name + (a.desc ? '\n' + a.desc : ''))}">${escapeHtml(a.name)}</td><td class="sa-num" data-sort="${a.total}">${escapeHtml(fmt(a.total))}</td>
-                    <td>${sm[String(a.id).toLowerCase()] != null ? `<input class="sa-mg-mgr" list="sa-mg-players" data-id="${escapeHtml(a.id)}" data-name="${escapeHtml(a.name)}" value="${escapeHtml((allianceCfg().managers || {})[String(a.id).toLowerCase()] || ((GM_getValue('sa-alliance-cfg', null) || {}).managers || {})[String(a.id).toLowerCase()] || '')}" placeholder="nobody" style="width:110px" />` : ''}</td></tr>`).join('')}</tbody></table></div>
-            <datalist id="sa-mg-players">${Object.values(playersLoad().players || {}).map(x => `<option value="${escapeHtml(x.name || '')}">`).join('')}</datalist>`;
+                    <td>${sm[String(a.id).toLowerCase()] != null ? mgrSelect(a) : ''}</td></tr>`).join('')}</tbody></table></div>`;
     }
     function wireManagedAdmin(view) {
         view.querySelectorAll('.sa-mg-mgr').forEach(inp => inp.addEventListener('change', async () => {
@@ -7285,8 +7307,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // lock screen shows. Admin copies are skipped.
     // Sharky suggests updating (since v3.33.0): copies older than the suggested version get a pop-up once per suggestion
     function suggestUpdate(sg) {
-        if (sbView || !sg || !sg.at || !sg.version || !verLess(VERSION, sg.version) || GM_getValue('sa-suggest-seen', '') === sg.at || document.getElementById('sa-suggest-pop')) return;
-        const url = safeUpdateUrl(updLoad().url), pop = document.createElement('div');
+        // Since v4.2.19 only ever the public version: a suggestion for anything newer than the public release is ignored,
+        // and Update always opens the public file (never the pre-release, even on an admin copy)
+        const pub = updLoad().publicVersion;
+        if (sbView || !sg || !sg.at || !sg.version || !verLess(VERSION, sg.version) || (pub && verLess(pub, sg.version)) || GM_getValue('sa-suggest-seen', '') === sg.at || document.getElementById('sa-suggest-pop')) return;
+        const url = UPDATE_URL, pop = document.createElement('div');
         pop.id = 'sa-suggest-pop';
         pop.style.cssText = 'position:fixed; top:90px; left:50%; transform:translateX(-50%); width:340px; z-index:2147483646; background:#111827; color:#e5e7eb; border:1px solid #f59e0b; border-radius:10px; padding:12px 14px; font:12px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; box-shadow:0 8px 24px rgba(0,0,0,.6); text-align:left';
         const b = (bg) => `margin:0; flex:1; padding:6px; border-radius:6px; border:1px solid ${bg}; background:${bg}; color:#fff; font:600 12px sans-serif; cursor:pointer`;
@@ -7306,6 +7331,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         location.reload();
     }
     setInterval(() => pullCheck(), 60e3);
+    __st(() => pullCheck(), 8000);   // also soon after the page opens (since v4.2.20)
     setTimeout(() => { try { renderNoticeBar(); } catch (e) {} }, 2500);   // a request still open after a reload shows again (since v3.20.1)
     async function checkReg(force, every) {
         const url = shareUrl(), r = regLoad();
@@ -7316,6 +7342,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         try {
             const res = await gmPost(url, Object.assign({ action: 'status', version: VERSION }, regIdentity()));
             updFromServer(res);
+            if (res && res.suggest) { try { suggestUpdate(res.suggest); } catch (e) {} }   // every registered copy, accepted or not (since v4.2.20)
             if (!res || !res.ok) throw new Error((res && res.error) || 'refused');
             regSave(Object.assign({}, r, { status: res.status, forVersion: VERSION, username: res.username ?? r.username, verified: res.verified,
                 retryAt: res.retryAt || null, checkedAt: new Date().toISOString() }));
@@ -9505,6 +9532,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 </tbody></table></div>`);
             const meta = [];
             if (plan.left > 0) meta.push(`Left over: ${f(plan.left)}`);
+            if (plan.left > 0 && plan.stops && plan.stops.length) plan.stops.forEach(m => meta.push('Stopped: ' + escapeHtml(m)));
             if (plan.tCost > 0) meta.push(`Training turns are worth ${f(plan.tCost)} at the Value Optimizer average turn (hover for each)`);
             if (mats.length) meta.push('Materials used: ' + mats.map(n => `${escapeHtml(n)} ${f(plan.used[n])}`).join(', '));
             meta.forEach(m => H.push(`<div class="sa-slot-meta" style="margin-top:3px">${m}</div>`));
