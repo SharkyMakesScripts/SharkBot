@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.38
+// @version      4.2.39
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.38';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.39';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9090,6 +9090,42 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         try { if (document.querySelector(`#${PANEL_ID} .sa-pane[data-pane="formulas"].active`)) renderFormulaFinder(); } catch (e) {}
     }
     // Fit one resource: pts = [{ S, E, T }] (total cost from level S to E)
+    // Since v4.2.39: game formulas use round numbers (8e8 + 8e8·(k−1)^2.2), so the best fit is snapped to the simplest round
+    // numbers that still match (within the game's display rounding), and a point that doesn't fit the rest is set aside
+    function ffFitRound(all) {
+        let pts = all.slice(), out = [];
+        let m = ffFit(pts);
+        for (let i = 0; i < 2 && m && m.err > 0.005 && pts.length > 4; i++) {   // set aside a point if the rest fit far better without it
+            let bj = -1, bm = null;
+            pts.forEach((_, j) => { const t = ffFit(pts.filter((__, k) => k !== j)); if (t && (!bm || t.err < bm.err)) { bm = t; bj = j; } });
+            if (!bm || bm.err > m.err / 3) break;
+            out.push(pts[bj]); pts = pts.filter((_, k) => k !== bj); m = bm;
+        }
+        if (!m) return null;
+        const errOf = (c) => Math.max(...pts.map(q => q.T === 0 ? (Math.abs(ffEval(c, q.S, q.E)) < 0.5 ? 0 : 1) : Math.abs(ffEval(c, q.S, q.E) - q.T) / Math.abs(q.T)));
+        const nice = (v, sig) => v === 0 ? 0 : Number(v.toPrecision(sig));
+        const cands = [];
+        if (m.kind === 'pow') {
+            for (const p of [Math.round(m.p * 10) / 10, Math.round(m.p * 20) / 20, m.p]) for (let sb = 1; sb <= 3; sb++) {
+                const b = nice(m.b, sb);
+                for (const a of [0, b, nice(m.a, 1), nice(m.a, 2), nice(m.a, 3)]) cands.push({ kind: 'pow', off: m.off, p, a, b, simple: sb + (a === 0 || a === b ? 0 : String(a).replace(/[^1-9]/g, '').length) + (p === Math.round(p * 10) / 10 ? 0 : 1) });
+            }
+        } else for (const r of [Math.round(m.r * 100) / 100, Math.round(m.r * 1000) / 1000]) for (let sa = 1; sa <= 3; sa++) {
+            cands.push({ kind: 'exp', off: m.off, r, a: nice(m.a, sa), simple: sa });
+            const a2 = m.off ? m.a / r : m.a * r;   // the same curve counted from the other level (a·r^k = a·r · r^(k−1))
+            cands.push({ kind: 'exp', off: 1 - m.off, r, a: nice(a2, sa), simple: sa });
+        }
+        const tol = Math.max(0.005, (m.err || 0) * 1.2);
+        const ok = cands.map(c => Object.assign(c, { err: errOf(c) })).filter(c => c.err <= tol).sort((x, y) => x.simple - y.simple || x.err - y.err);
+        const best = ok[0] || Object.assign(m, { err: errOf(m) });
+        best.outliers = out;
+        return best;
+    }
+    function ffEval(m, S, E) {
+        const lo = S + 1 - m.off, hi = E - m.off;
+        if (m.kind === 'pow') return m.a * (E - S) + m.b * sumPowQuick(lo, hi, m.p);
+        const n = hi - lo + 1; return n <= 0 ? 0 : m.a * Math.pow(m.r, lo) * (Math.pow(m.r, n) - 1) / (m.r - 1);
+    }
     function ffFit(pts) {
         if (pts.length < 2) return null;
         const err = (pred) => Math.max(...pts.map((q, i) => q.T === 0 ? (Math.abs(pred[i]) < 0.5 ? 0 : 1) : Math.abs(pred[i] - q.T) / Math.abs(q.T)));
@@ -9105,22 +9141,33 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const consider = (m) => { if (m && isFinite(m.err) && (!best || m.err < best.err - 1e-12)) best = m; };
         for (const off of [0, 1]) {   // k = level reached (off 0) or the level before it (off 1)
             const lo = q => q.S + 1 - off, hi = q => q.E - off;
-            for (let p = 0.05; p <= 6.0001; p += 0.01) {
-                const sp = pts.map(q => sumPowQuick(lo(q), hi(q), p)), cnt = pts.map(q => q.E - q.S);
+            const cnt = pts.map(q => q.E - q.S);
+            const tryP = (p) => { p = Math.round(p * 1000) / 1000; if (p <= 0) return;
+                const sp = pts.map(q => sumPowQuick(lo(q), hi(q), p));
                 const one = ls([sp]); if (one) consider({ kind: 'pow', off, p, a: 0, b: one[0], err: err(pts.map((q, i) => one[0] * sp[i])) });
-                if (pts.length >= 3) { const two = ls([cnt, sp]); if (two) consider({ kind: 'pow', off, p, a: two[0], b: two[1], err: err(pts.map((q, i) => two[0] * cnt[i] + two[1] * sp[i])) }); }
-            }
-            for (let r = 1.001; r <= 3.0001; r += 0.001) {
+                if (pts.length >= 3) { const two = ls([cnt, sp]); if (two) consider({ kind: 'pow', off, p, a: two[0], b: two[1], err: err(pts.map((q, i) => two[0] * cnt[i] + two[1] * sp[i])) }); } };
+            const tryR = (r) => { r = Math.round(r * 10000) / 10000; if (r <= 1) return;
                 const sg = pts.map(q => { const L = lo(q), n = hi(q) - L + 1; return n <= 0 ? 0 : Math.pow(r, L) * (Math.pow(r, n) - 1) / (r - 1); });
-                const one = ls([sg]); if (one) consider({ kind: 'exp', off, r, a: one[0], err: err(pts.map((q, i) => one[0] * sg[i])) });
-            }
+                const one = ls([sg]); if (one) consider({ kind: 'exp', off, r, a: one[0], err: err(pts.map((q, i) => one[0] * sg[i])) }); };
+            for (let p = 0.1; p <= 6.0001; p += 0.1) tryP(p);
+            for (let r = 1.01; r <= 3.0001; r += 0.01) tryR(r);
+        }
+        // Refine around the best shape: exponents to 0.01, ratios to 0.001
+        if (best) { const b0 = Object.assign({}, best), off = b0.off, lo = q => q.S + 1 - off, hi = q => q.E - off, cnt = pts.map(q => q.E - q.S);
+            if (b0.kind === 'pow') for (let p = b0.p - 0.1; p <= b0.p + 0.1001; p += 0.01) { const pp = Math.round(p * 100) / 100; if (pp <= 0) continue;
+                const sp = pts.map(q => sumPowQuick(lo(q), hi(q), pp));
+                const one = ls([sp]); if (one) consider({ kind: 'pow', off, p: pp, a: 0, b: one[0], err: err(pts.map((q, i) => one[0] * sp[i])) });
+                if (pts.length >= 3) { const two = ls([cnt, sp]); if (two) consider({ kind: 'pow', off, p: pp, a: two[0], b: two[1], err: err(pts.map((q, i) => two[0] * cnt[i] + two[1] * sp[i])) }); } }
+            else for (let r = b0.r - 0.01; r <= b0.r + 0.01001; r += 0.001) { const rr = Math.round(r * 1000) / 1000; if (rr <= 1) continue;
+                const sg = pts.map(q => { const L = lo(q), n = hi(q) - L + 1; return n <= 0 ? 0 : Math.pow(rr, L) * (Math.pow(rr, n) - 1) / (rr - 1); });
+                const one = ls([sg]); if (one) consider({ kind: 'exp', off, r: rr, a: one[0], err: err(pts.map((q, i) => one[0] * sg[i])) }); }
         }
         if (best && best.kind === 'pow') best.p = Math.round(best.p * 100) / 100;
         return best;
     }
     function ffFormulaText(m) {
         if (!m) return '—';
-        const n = v => Math.abs(v) >= 1e4 || (Math.abs(v) < 0.01 && v !== 0) ? Number(v.toPrecision(4)).toExponential(3).replace('e+', 'e') : String(Number(v.toPrecision(4)));
+        const n = v => Math.abs(v) >= 1e4 || (Math.abs(v) < 0.01 && v !== 0) ? String(Number(v.toPrecision(4)).toExponential()).replace('e+', 'e') : String(Number(v.toPrecision(4)));
         const k = m.off ? '(k−1)' : 'k';
         if (m.kind === 'pow') return `${m.a ? n(m.a) + ' + ' : ''}${n(m.b)} · ${k}^${m.p}`;
         return `${n(m.a)} · ${m.r.toFixed(3)}^${k}`;
@@ -9132,10 +9179,10 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const f = v => v == null ? '—' : escapeHtml(fmt(v));
         view.innerHTML = names.map(nm => {
             const list = all[nm], res = Array.from(new Set(list.flatMap(x => Object.keys(x.costs))));
-            const fits = res.map(r => { const pts = list.map(x => ({ S: x.from, E: x.to, T: x.costs[r] || 0 })); return [r, ffFit(pts), pts]; });
+            const fits = res.map(r => { const pts = list.map(x => ({ S: x.from, E: x.to, T: x.costs[r] || 0 })); return [r, ffFitRound(pts), pts]; });
             return `<details class="sa-dd" open><summary><span class="sa-dd-name">${escapeHtml(nm)} <span style="color:var(--muted)">(${list.length} points)</span></span></summary>
                 <table class="sa-table"><thead><tr><th>Resource</th><th title="Cost of one level k (k = the level you reach; (k−1) = the level before)">Cost of level k</th><th class="sa-num" title="Largest difference from a saved total">Fit</th></tr></thead><tbody>
-                ${fits.map(([r, m]) => `<tr><td>${escapeHtml(r)}</td><td><code>${escapeHtml(ffFormulaText(m))}</code></td><td class="sa-num" style="color:${!m ? 'var(--muted)' : m.err < 0.001 ? 'var(--pos)' : m.err < 0.02 ? 'var(--warn)' : 'var(--neg)'}">${m ? (m.err < 0.0001 ? 'exact' : (100 * m.err).toFixed(2) + '% off') + (list.length < 5 ? ' · few points, add more' : '') : 'need 2+ points'}</td></tr>`).join('')}
+                ${fits.map(([r, m]) => `<tr><td>${escapeHtml(r)}</td><td><code>${escapeHtml(ffFormulaText(m))}</code></td><td class="sa-num" style="color:${!m ? 'var(--muted)' : m.err < 0.005 ? 'var(--pos)' : m.err < 0.02 ? 'var(--warn)' : 'var(--neg)'}">${m ? (m.err < 0.005 ? 'matches' + (m.err > 0.0001 ? ` (${(100 * m.err).toFixed(2)}%, display rounding)` : '') : (100 * m.err).toFixed(2) + '% off') + (list.length < 5 ? ' · few points, add more' : '') + (m.outliers && m.outliers.length ? ` · set aside: ${m.outliers.map(q => q.S + '→' + q.E).join(', ')} (doesn't fit the rest; capped by the game?)` : '') : 'need 2+ points'}</td></tr>`).join('')}
                 </tbody></table>
                 <table class="sa-table" style="margin-top:4px"><thead><tr><th>From → to</th>${res.map(r => `<th class="sa-num">${escapeHtml(r)}</th>`).join('')}<th></th></tr></thead><tbody>
                 ${list.map((x, i) => `<tr><td>${x.from} → ${x.to}</td>${res.map(r => `<td class="sa-num">${f(x.costs[r])}</td>`).join('')}<td><button class="sa-btn sa-ff-del" data-n="${escapeHtml(nm)}" data-i="${i}" style="margin:0">✕</button></td></tr>`).join('')}
