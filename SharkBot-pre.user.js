@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.36
+// @version      4.2.38
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.36';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.38';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -804,6 +804,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             <div class="sa-tab" data-tab="printer">Money Printer</div>
             <div class="sa-tab" data-tab="barracks">Barracks</div>
             <div class="sa-tab" data-tab="incomefac">Income Facility</div>
+            <div class="sa-tab" data-tab="formulas" title="Finds a facility's cost formula from its upgrade window">Formula Finder</div>
             <div class="sa-tab" data-tab="invcreate" title="Interest of an investment you create">Invest Create</div>
             <div class="sa-tab" data-tab="creditgen">Credit Gen</div>
             <div class="sa-tab" data-tab="resgen">Resource Gen</div>
@@ -1086,6 +1087,13 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 </div>
                 <div class="sa-section"><div class="sa-form" id="sa-xc-barracks-form"></div></div>
                 <div class="sa-section"><div class="sa-label">Result</div><div class="sa-recommend" id="sa-xc-barracks-result" style="white-space:normal">—</div></div>
+            </div>
+            <div class="sa-pane" data-pane="formulas">
+                <div class="sa-section">
+                    <div class="sa-label">Formula finder</div>
+                    <div style="font-size:10px; color:var(--muted); margin-bottom:6px">Open a facility in the game and change <b>Upgrade amount</b>: every level range and its upgrade cost is saved here, and SharkBot works out the cost formula for each resource. Saved on this computer only.</div>
+                    <div id="sa-ff-view"></div>
+                </div>
             </div>
             <div class="sa-pane" data-pane="incomefac">
                 <div class="sa-section">
@@ -1775,7 +1783,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         planet:      ['units', 'facilities', 'inventory', 'nation'],
         empire:      ['overview', 'research', 'bank', 'cards', 'missions'],
         global:      ['market', 'investments'],
-        calculators: ['storage', 'area', 'turns', 'training', 'rescalc', 'energy', 'productivity', 'creditgen', 'resgen', 'unitvalue', 'optimizer', 'valueopt', 'trapcalc', 'factorycalc', 'printer', 'barracks', 'incomefac', 'invcreate', 'attack', 'assassin'],
+        calculators: ['storage', 'area', 'turns', 'training', 'rescalc', 'energy', 'productivity', 'creditgen', 'resgen', 'unitvalue', 'optimizer', 'valueopt', 'trapcalc', 'factorycalc', 'printer', 'barracks', 'incomefac', 'formulas', 'invcreate', 'attack', 'assassin'],
         statements:  ['stbalance', 'stincome', 'stcash', 'stholder'],
         passive:     ['passive'],   // since v4.1.0
         trapwatch:   ['trapwatch'], // since v4.2.0
@@ -2050,6 +2058,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (name === 'overview' && typeof sbReady !== 'undefined' && sbReady) { try { renderOverview(); } catch (e) {} }
         if (name === 'passive' && typeof sbReady !== 'undefined' && sbReady) { try { renderPassive(); } catch (e) {} }
         if (name === 'trapwatch' && typeof sbReady !== 'undefined' && sbReady) { try { renderTrapTrack(); } catch (e) {} }
+        if (name === 'formulas' && typeof sbReady !== 'undefined' && sbReady) { try { renderFormulaFinder(); } catch (e) {} }
         if ((name === 'missions' || name === 'admmissions') && typeof sbReady !== 'undefined' && sbReady) { try { renderMissions(); } catch (e) {} }
         if (name === 'trapcalc' && typeof sbReady !== 'undefined' && sbReady) { try { renderTrapCalc(); fetchInvestments(false); fetchHolders(false); } catch (e) {} }
         if (group === 'statements' && typeof STMT_TABS !== 'undefined' && STMT_TABS) { try { renderStatements(); } catch (e) {} }
@@ -7591,6 +7600,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     setInterval(() => { foreignRegCheck(); const was = panel.classList.contains('sa-locked'); if (was !== isLocked()) applyLock(); }, 3000);
     // Your Profile → Investments window is a pop-up (no page change), so look for it every few seconds
     setInterval(() => { try { checkProfileInvest(false); } catch (e) {} try { checkTrapTrack(); } catch (e) {} }, 4000);
+    setInterval(() => { try { checkFormulaFinder(); } catch (e) {} }, 1000);   // formula finder (since v4.2.38)
     try { ttTabShow(); } catch (e) {}   // TRAP tracker tab only for managers (since v4.2.16)
     setInterval(() => { if (!sbView) checkUpdate(false, 15 * 60e3); }, 15 * 60e3);
     setInterval(() => { try { readGameOrder(); } catch (e) {} }, 3000);   // the game's planet order, also from a picker list opened later (since v3.19.0)   // every 15 minutes (since v3.14.1)
@@ -9034,6 +9044,107 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         view.querySelector('#sa-tt-step')?.addEventListener('change', e => { const a = ttLoad(); if (a[sel]) { a[sel].step = e.target.value || null; GM_setValue(TT_KEY, a); } renderTrapTrack(); });
         view.querySelector('#sa-tt-forget').addEventListener('click', () => { if (!confirm(`Delete everything saved for ${sel}?`)) return; const a = ttLoad(); delete a[sel]; GM_setValue(TT_KEY, a); ttSig = ''; renderTrapTrack(); });
     }
+    // ---------- Formula finder (since v4.2.38) ----------
+    // Open a facility in the game and change "Upgrade amount": each from → to level and its upgrade cost is saved here (on this
+    // computer). For each resource SharkBot fits the cost of one level k as a + b·k^p (k = the level reached, or the level before it)
+    // or a·r^k, picking whichever matches every saved total best.
+    const FF_KEY = 'sa-ff';
+    function ffLoad() { return GM_getValue(FF_KEY, {}) || {}; }
+    function ffReadPopup() {
+        const x = document.evaluate("//*[not(ancestor::*[@id='" + PANEL_ID + "'])][contains(text(),'Upgrade amount')]", document.body, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+        if (!x) return null;
+        let pop = x; while (pop.parentElement && !/Upgrade cost/i.test(pop.textContent || '')) pop = pop.parentElement;
+        if (!pop || pop === document.body) return null;
+        const texts = []; const w = document.createTreeWalker(pop, NodeFilter.SHOW_TEXT);
+        for (let n; (n = w.nextNode());) { const t = n.nodeValue.replace(/\s+/g, ' ').trim(); if (t) texts.push({ t, el: n.parentElement }); }
+        const lv = texts.map(o => o.t.match(/^(.+?)\s*\(([\d,.]+)\)$/)).filter(Boolean);
+        if (lv.length < 2) return null;
+        const name = lv[0][1].trim(), from = parseNumber(lv[0][2]), to = parseNumber(lv[1][2]);
+        if (from == null || to == null || !(to > from)) return null;
+        const ci = texts.findIndex(o => /^Upgrade cost/i.test(o.t)); if (ci < 0) return null;
+        const costs = {};
+        for (let i = ci + 1; i < texts.length; i++) {
+            const t = texts[i].t; if (/^upgrade to level/i.test(t)) break;
+            const m = t.match(/^([\d][\d.,]*)\s*(K|M|B|T|Qa|Qi|Sx|Sp|Oc|[A-Za-z]*illion)?\s*([A-Za-z][A-Za-z ]*)?$/);
+            if (!m) continue;
+            let res = (m[3] || '').trim();
+            if (!res) { const box = texts[i].el.closest('div, span, td') || texts[i].el; const img = box && box.querySelector('img');
+                const k = img ? `${img.getAttribute('src') || ''} ${img.alt || ''}`.toLowerCase() : ''; res = /iron/.test(k) ? 'Iron' : /gold/.test(k) ? 'Gold' : /trit/.test(k) ? 'Tritium' : /steel/.test(k) ? 'Steel' : /coal/.test(k) ? 'Coal' : 'Credits'; }
+            const titled = texts[i].el.getAttribute('title') || texts[i].el.parentElement?.getAttribute('title');
+            const v = (titled && parseGameNumber(titled)) ?? parseGameNumber(m[1] + (m[2] ? ' ' + m[2] : ''));
+            if (v != null) costs[res.replace(/\b\w/g, c => c.toUpperCase())] = v;
+        }
+        return Object.keys(costs).length ? { name, from, to, costs } : null;
+    }
+    let ffSig = '';
+    function checkFormulaFinder() {
+        if (isLocked() || sbView) return;
+        const p = ffReadPopup(); if (!p) return;
+        const sig = JSON.stringify(p); if (sig === ffSig) return; ffSig = sig;
+        const all = ffLoad(), list = all[p.name] = all[p.name] || [];
+        const i = list.findIndex(x => x.from === p.from && x.to === p.to);
+        const row = { from: p.from, to: p.to, costs: p.costs, at: new Date().toISOString() };
+        if (i >= 0) list[i] = row; else list.push(row);
+        list.sort((a, b) => a.from - b.from || a.to - b.to);
+        GM_setValue(FF_KEY, all);
+        try { if (document.querySelector(`#${PANEL_ID} .sa-pane[data-pane="formulas"].active`)) renderFormulaFinder(); } catch (e) {}
+    }
+    // Fit one resource: pts = [{ S, E, T }] (total cost from level S to E)
+    function ffFit(pts) {
+        if (pts.length < 2) return null;
+        const err = (pred) => Math.max(...pts.map((q, i) => q.T === 0 ? (Math.abs(pred[i]) < 0.5 ? 0 : 1) : Math.abs(pred[i] - q.T) / Math.abs(q.T)));
+        const ls = (cols) => {   // weighted least squares, relative error (1/T), 1 or 2 columns
+            const w = pts.map(q => q.T ? 1 / q.T : 1);
+            if (cols.length === 1) { let sxx = 0, sxy = 0; pts.forEach((q, i) => { const x = cols[0][i] * w[i], y = q.T * w[i]; sxx += x * x; sxy += x * y; }); return sxx ? [sxy / sxx] : null; }
+            let a11 = 0, a12 = 0, a22 = 0, b1 = 0, b2 = 0;
+            pts.forEach((q, i) => { const x1 = cols[0][i] * w[i], x2 = cols[1][i] * w[i], y = q.T * w[i]; a11 += x1 * x1; a12 += x1 * x2; a22 += x2 * x2; b1 += x1 * y; b2 += x2 * y; });
+            const det = a11 * a22 - a12 * a12; if (!det) return null;
+            return [(b1 * a22 - b2 * a12) / det, (a11 * b2 - a12 * b1) / det];
+        };
+        let best = null;
+        const consider = (m) => { if (m && isFinite(m.err) && (!best || m.err < best.err - 1e-12)) best = m; };
+        for (const off of [0, 1]) {   // k = level reached (off 0) or the level before it (off 1)
+            const lo = q => q.S + 1 - off, hi = q => q.E - off;
+            for (let p = 0.05; p <= 6.0001; p += 0.01) {
+                const sp = pts.map(q => sumPowQuick(lo(q), hi(q), p)), cnt = pts.map(q => q.E - q.S);
+                const one = ls([sp]); if (one) consider({ kind: 'pow', off, p, a: 0, b: one[0], err: err(pts.map((q, i) => one[0] * sp[i])) });
+                if (pts.length >= 3) { const two = ls([cnt, sp]); if (two) consider({ kind: 'pow', off, p, a: two[0], b: two[1], err: err(pts.map((q, i) => two[0] * cnt[i] + two[1] * sp[i])) }); }
+            }
+            for (let r = 1.001; r <= 3.0001; r += 0.001) {
+                const sg = pts.map(q => { const L = lo(q), n = hi(q) - L + 1; return n <= 0 ? 0 : Math.pow(r, L) * (Math.pow(r, n) - 1) / (r - 1); });
+                const one = ls([sg]); if (one) consider({ kind: 'exp', off, r, a: one[0], err: err(pts.map((q, i) => one[0] * sg[i])) });
+            }
+        }
+        if (best && best.kind === 'pow') best.p = Math.round(best.p * 100) / 100;
+        return best;
+    }
+    function ffFormulaText(m) {
+        if (!m) return '—';
+        const n = v => Math.abs(v) >= 1e4 || (Math.abs(v) < 0.01 && v !== 0) ? Number(v.toPrecision(4)).toExponential(3).replace('e+', 'e') : String(Number(v.toPrecision(4)));
+        const k = m.off ? '(k−1)' : 'k';
+        if (m.kind === 'pow') return `${m.a ? n(m.a) + ' + ' : ''}${n(m.b)} · ${k}^${m.p}`;
+        return `${n(m.a)} · ${m.r.toFixed(3)}^${k}`;
+    }
+    function renderFormulaFinder() {
+        const view = document.getElementById('sa-ff-view'); if (!view) return;
+        const all = ffLoad(), names = Object.keys(all).sort();
+        if (!names.length) { view.innerHTML = '<div class="sa-empty">Nothing yet. In the game, open a facility\'s upgrade window and set Upgrade amount to 1, 2, 3, 5, 10, 20, 50, 100… SharkBot saves each one here.</div>'; return; }
+        const f = v => v == null ? '—' : escapeHtml(fmt(v));
+        view.innerHTML = names.map(nm => {
+            const list = all[nm], res = Array.from(new Set(list.flatMap(x => Object.keys(x.costs))));
+            const fits = res.map(r => { const pts = list.map(x => ({ S: x.from, E: x.to, T: x.costs[r] || 0 })); return [r, ffFit(pts), pts]; });
+            return `<details class="sa-dd" open><summary><span class="sa-dd-name">${escapeHtml(nm)} <span style="color:var(--muted)">(${list.length} points)</span></span></summary>
+                <table class="sa-table"><thead><tr><th>Resource</th><th title="Cost of one level k (k = the level you reach; (k−1) = the level before)">Cost of level k</th><th class="sa-num" title="Largest difference from a saved total">Fit</th></tr></thead><tbody>
+                ${fits.map(([r, m]) => `<tr><td>${escapeHtml(r)}</td><td><code>${escapeHtml(ffFormulaText(m))}</code></td><td class="sa-num" style="color:${!m ? 'var(--muted)' : m.err < 0.001 ? 'var(--pos)' : m.err < 0.02 ? 'var(--warn)' : 'var(--neg)'}">${m ? (m.err < 0.0001 ? 'exact' : (100 * m.err).toFixed(2) + '% off') + (list.length < 5 ? ' · few points, add more' : '') : 'need 2+ points'}</td></tr>`).join('')}
+                </tbody></table>
+                <table class="sa-table" style="margin-top:4px"><thead><tr><th>From → to</th>${res.map(r => `<th class="sa-num">${escapeHtml(r)}</th>`).join('')}<th></th></tr></thead><tbody>
+                ${list.map((x, i) => `<tr><td>${x.from} → ${x.to}</td>${res.map(r => `<td class="sa-num">${f(x.costs[r])}</td>`).join('')}<td><button class="sa-btn sa-ff-del" data-n="${escapeHtml(nm)}" data-i="${i}" style="margin:0">✕</button></td></tr>`).join('')}
+                </tbody></table>
+                <button class="sa-btn sa-ff-clear" data-n="${escapeHtml(nm)}" style="margin-top:4px">Clear ${escapeHtml(nm)}</button></details>`;
+        }).join('') + '<div style="font-size:10px; color:var(--muted); margin-top:6px">Tips: start from the same level and set Upgrade amount to 1, 2, 3, 4, 5, 10, 20, 50, 100, 200, 500 and 1,000. Turn off any cost card first. Green = matches every point; amber/red = more points needed or a different shape. Formulas aren\'t used by other calculators until Sharky adds them.</div>';
+        view.querySelectorAll('.sa-ff-del').forEach(b => b.addEventListener('click', () => { const a = ffLoad(); a[b.dataset.n].splice(+b.dataset.i, 1); if (!a[b.dataset.n].length) delete a[b.dataset.n]; GM_setValue(FF_KEY, a); ffSig = ''; renderFormulaFinder(); }));
+        view.querySelectorAll('.sa-ff-clear').forEach(b => b.addEventListener('click', () => { if (!confirm(`Delete every saved point for ${b.dataset.n}?`)) return; const a = ffLoad(); delete a[b.dataset.n]; GM_setValue(FF_KEY, a); ffSig = ''; renderFormulaFinder(); }));
+    }
     function renderPassive() {
         const view = document.getElementById('sa-passive-view'); if (!view) return;
         const list = passiveChecks();
@@ -9515,6 +9626,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
 
     // Research that raises income, as Best Spend options (research is empire-wide: gains add up over planets)
+    function researchCtxCap() { try { return rcContext().enCap; } catch (e) { return null; } }
     function researchOptions(notes, use) {
         const opts = [], ctx = rcContext();
         let tv = null;
@@ -9540,15 +9652,21 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             if (!use[d.use]) return;
             const L0 = researchLevel(new RegExp('^' + d.name.replace(/\s+/g, '\\s*') + '$', 'i'));
             if (L0 == null) return;
-            const sum = (E, f) => { let t = 0; for (let L = L0 + 1; L <= E; L++) t += f(rcLevelCost(d.name, L, ctx)); return t; };
+            // Running totals per level, worked out once (since v4.2.37: up to 2,000 levels at once instead of 40)
+            const MAXN = 2000, acc = { n: 0, Credits: [0], Iron: [0], Gold: [0], Tritium: [0], turns: [0], en: [0] };
+            const grow = (E) => { const want = Math.min(E - L0, MAXN); while (acc.n < want) { const c = rcLevelCost(d.name, L0 + acc.n + 1, ctx), i = acc.n;
+                ['Credits', 'Iron', 'Gold', 'Tritium', 'turns'].forEach(k => acc[k].push(acc[k][i] + (c[k] || 0))); acc.en.push(Math.max(acc.en[i], c.Energy || 0)); acc.n++; } };
+            const sum = (E, f) => { if (E <= L0) return 0; grow(E); const k = f({ Credits: 'Credits', Iron: 'Iron', Gold: 'Gold', Tritium: 'Tritium', turns: 'turns' }); return acc[k][Math.min(E - L0, acc.n)]; };
             opts.push({
                 slot: null, label: `Research · ${d.name}`, short: d.name, L0, what: 'research', research: true,
                 cum: (E) => {
                     if (E <= L0) return { credits: 0, mats: {} };
-                    if (E > L0 + 40) return { credits: Infinity, mats: {} };   // keep the search short
-                    let maxE = 0; for (let L = L0 + 1; L <= E; L++) maxE = Math.max(maxE, rcLevelCost(d.name, L, ctx).Energy);
+                    if (E > L0 + MAXN) return { credits: Infinity, mats: {} };
+                    grow(E); const maxE = acc.en[E - L0];
                     const ec = ctx.energyCost(maxE);
-                    return { credits: sum(E, c => c.Credits) + (ec.credits || 0), energySSB: ec.ssb,
+                    // Extra energy storage: SSB at the market buy price (SSB you own already count in the planet's storage)
+                    if (ec.ssb > 0 && ec.credits == null) return { credits: Infinity, mats: {}, energySSB: ec.ssb };
+                    return { credits: sum(E, c => c.Credits) + (ec.credits || 0), energySSB: ec.ssb, energyCredits: ec.credits || 0, energyNeed: maxE,
                              mats: { Iron: sum(E, c => c.Iron), Gold: sum(E, c => c.Gold), Tritium: sum(E, c => c.Tritium) } };
                 },
                 gain: (E) => d.gain(L0, E),
@@ -9558,7 +9676,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 trainCost: tv != null ? (E) => (sum(E, c => c.turns) + (d.workers ? d.workers(L0, E) / Math.max(1, models.find(x => x.wpt)?.wpt || Infinity) : 0)) * tv : () => 0,
             });
         });
-        if (ctx.ssbPrice == null) notes.push('Research: no SSB market price, so extra energy storage isn\'t priced');
+        if (ctx.ssbPrice == null) notes.push('Research: no SSB market price, so levels needing more energy storage than the planet has aren\'t offered (scan Market)');
         return opts;
     }
     function renderResearchCalc() {
@@ -9746,7 +9864,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (!plan.rows.length) H.push('<div class="sa-empty">Nothing affordable that adds income.</div>');
         else {
             const gainOf = (r) => r.o.what === 'turns' ? `+${f(r.o.turnsGain(r.E))} turns/day${r.o.tpmAt ? ` (TPM ${tpmText(r.o.tpmAt(r.o.L0))} → ${tpmText(r.o.tpmAt(r.E))})` : ''}`
-                : r.o.research ? `Lv ${r.o.L0} → ${r.E}${r.o.cum(r.E).energySSB ? ` · +${f(r.o.cum(r.E).energySSB)} SSB` : ''}`
+                : r.o.research ? (() => { const c = r.o.cum(r.E); return `Lv ${r.o.L0} → ${r.E}${c.energySSB ? `<br><span title="Level ${r.E} needs ${escapeHtml(fmt(c.energyNeed))} energy; the planet stores ${escapeHtml(fmt(researchCtxCap()))} (your SSB included). Bought as SSB at the market buy price, part of Cost now.">⚡ +${f(c.energySSB)} SSB storage (${f(c.energyCredits)})</span>` : ''}`; })()
                 : `+${f(r.o.sizeGain(r.E))} ${escapeHtml(r.o.what || 'size')}`;
             H.push(`<div style="overflow-x:auto"><table class="sa-unit-table sa-traps-table">
                 <thead><tr><th>Upgrade</th><th>Levels</th><th title="Credits and materials spent now (resources you hold count at their market sell price)">Cost now</th><th title="What the upgrade gives">Adds</th><th title="Turns you spend training the new workers; the rest is trained free by passive training. Under it: all turns needed, and how many days of turns that is">Your turns</th><th title="Extra credits per day once every new worker is trained">Credits/day</th><th title="Days until every new worker is trained and the full Credits/day is reached">Full in</th><th title="Days until the credits spent are earned back, with income growing as workers are trained. Turns aren't counted">Pays back (credits)</th><th title="Same, but the turns you spend are counted as a cost too, at your Value Optimizer turn value">Pays back (+ turns)</th></tr></thead>
