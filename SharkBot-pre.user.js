@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.50
+// @version      4.2.51
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.50';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.51';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9128,7 +9128,10 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             if (!res) { const box = texts[i].el.closest('div, span, td') || texts[i].el; const img = box && box.querySelector('img');
                 const k = img ? `${img.getAttribute('src') || ''} ${img.alt || ''}`.toLowerCase() : ''; res = /iron/.test(k) ? 'Iron' : /gold/.test(k) ? 'Gold' : /trit/.test(k) ? 'Tritium' : /steel/.test(k) ? 'Steel' : /coal/.test(k) ? 'Coal' : 'Credits'; }
             const titled = texts[i].el.getAttribute('title') || texts[i].el.parentElement?.getAttribute('title');
-            const v = (titled && parseGameNumber(titled)) ?? parseGameNumber(m[1] + (m[2] ? ' ' + m[2] : ''));
+            // What's shown wins unless the title says the same, more exactly (since v4.2.51: a title could hold a rounded number,
+            // e.g. 40 Sextillion for a shown 40.501 Sextillion)
+            const shown = parseGameNumber(m[1] + (m[2] ? ' ' + m[2] : '')), tv = titled ? parseGameNumber(titled) : null;
+            const v = tv != null && shown != null && Math.abs(tv - shown) <= Math.abs(shown) * 0.01 ? tv : shown ?? tv;
             if (v != null) costs[res.replace(/\b\w/g, c => c.toUpperCase())] = v;
         }
         // Effects (since v4.2.46): what each level card shows (e.g. "+2 ⚡/Tick", "+5% EU Capacity") and its maintenance per tick
@@ -9147,11 +9150,15 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         });
         return Object.keys(costs).length ? { name, from, to, costs, eff } : null;
     }
-    let ffSig = '';
+    let ffSig = '', ffPending = '';
     function checkFormulaFinder() {
         if (isLocked() || sbView) return;
         const p = ffReadPopup(); if (!p) return;
-        const sig = JSON.stringify(p); if (sig === ffSig) return; ffSig = sig;
+        const sig = JSON.stringify(p); if (sig === ffSig) return;
+        // Saved only once the popup shows the same thing twice in a row (a second apart, since v4.2.51), so costs still updating
+        // after the Upgrade amount changed aren't saved
+        if (sig !== ffPending) { ffPending = sig; return; }
+        ffSig = sig;
         const all = ffLoad(), list = all[p.name] = all[p.name] || [];
         const i = list.findIndex(x => x.from === p.from && x.to === p.to);
         const row = { from: p.from, to: p.to, costs: p.costs, at: new Date().toISOString() };
