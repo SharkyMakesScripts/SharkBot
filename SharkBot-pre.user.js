@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.52
+// @version      4.2.53
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.52';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.53';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9144,9 +9144,13 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const after = ct.slice(ct.indexOf(m[0]) + 1);
             const e = after.find(t => /^[+−-]?\s*[\d.,]+/.test(t));
             const mi = after.findIndex(t => /maintenance/i.test(t)), mt = mi >= 0 ? after[mi + 1] : null;
-            const num = t => { const q = String(t || '').replace('−', '-').match(/^([+-]?)\s*([\d][\d.,]*)\s*(K|M|B|T|Qa|Qi|Sx)?(?=\s|%|$|\/)/); return q ? (q[1] === '-' ? -1 : 1) * (parseGameNumber(q[2] + (q[3] ? ' ' + q[3] : '')) ?? 0) : null; };
+            // Word units ("89.442 Quadrillion") are read too since v4.2.53
+            const num = t => { const q = String(t || '').replace('−', '-').match(/^([+-]?)\s*([\d][\d.,]*)\s*(K|M|B|T|Qa|Qi|Sx|Sp|Oc|[A-Za-z]*illion)?(?=\s|%|$|\/)/); return q ? (q[1] === '-' ? -1 : 1) * (parseGameNumber(q[2] + (q[3] ? ' ' + q[3] : '')) ?? 0) : null; };
             const ev = e != null ? num(e) : null;
-            eff[L] = { effect: ev, unit: e ? e.replace(/^[+−-]?\s*[\d.,]+\s*(K|M|B|T)?\s*/, '').trim() || 'effect' : null, maint: mt != null ? num(mt) : null };
+            // Work slider on that level card (since v4.2.53): effects and maintenance change with it, so each reading keeps its %
+            const sl = col.querySelector && col.querySelector('input[type="range"]');
+            const pct = sl ? Math.round(100 * (Number(sl.value) - Number(sl.min || 0)) / ((Number(sl.max || 100) - Number(sl.min || 0)) || 1)) : null;
+            eff[L] = { pct, effect: ev, unit: e ? e.replace(/^[+−-]?\s*[\d.,]+\s*(K|M|B|T)?\s*/, '').trim() || 'effect' : null, maint: mt != null ? num(mt) : null };
         });
         return Object.keys(costs).length ? { name, from, to, costs, eff } : null;
     }
@@ -9306,6 +9310,16 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         ['Attack · Assassination', 'other', [['', 'strength, losses and roll', 'Attack and Assassination calculators']]],
     ];
     const FF_OPEN = ['Food Factories slider below 100% (untrained)', 'NERD share price', 'Productivity from workers (industrial / commercial)', 'Fleet mining yield', 'Energy facility upgrade costs (Formula Finder can find these)'];
+    // Effect readings to fit (since v4.2.53): only those at one work-slider %, preferring 100%; readings saved before the % was kept
+    // are used only when there are no others
+    function ffEffPick(ev) {
+        const Ls = Object.keys(ev).map(Number).sort((a, b) => a - b), by = {};
+        Ls.forEach(L => { const k = ev[L].pct == null ? '?' : String(ev[L].pct); (by[k] = by[k] || []).push(L); });
+        const keys = Object.keys(by).filter(k => k !== '?');
+        if (!keys.length) return { Ls, pct: null, other: 0 };
+        const k = by['100'] && by['100'].length >= 2 ? '100' : keys.sort((a, b) => by[b].length - by[a].length || b - a)[0];
+        return { Ls: by[k], pct: +k, other: Ls.length - by[k].length };
+    }
     function ffShared() { return (GM_getValue('sa-alliance-cfg', null) || {}).formulas || {}; }
     function ffHubHtml() {
         const shared = ffShared(), knownFac = new Set(['tick generator', 'barracks', 'income facility', ...Object.keys(shared).map(n => n.toLowerCase())]);
@@ -9354,14 +9368,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 <table class="sa-table" style="margin-top:4px"><thead><tr><th>From → to</th>${res.map(r => `<th class="sa-num">${escapeHtml(r)}</th>`).join('')}<th></th></tr></thead><tbody>
                 ${list.map((x, i) => `<tr><td>${x.from} → ${x.to}</td>${res.map(r => `<td class="sa-num">${f(x.costs[r])}</td>`).join('')}<td><button class="sa-btn sa-ff-del" data-n="${escapeHtml(nm)}" data-i="${i}" style="margin:0">✕</button></td></tr>`).join('')}
                 </tbody></table>
-                ${(() => { const ev = all['__eff:' + nm] || {}, Ls = Object.keys(ev).map(Number).sort((a, b) => a - b); if (!Ls.length) return '';
+                ${(() => { const ev = all['__eff:' + nm] || {}, pk = ffEffPick(ev), Ls = pk.Ls; if (!Ls.length) return '';
                     const unit = (ev[Ls.find(L => ev[L].unit)] || {}).unit || 'effect';
                     const fe = ffFitLevel(Ls.map(L => ({ L, V: ev[L].effect }))), fm = ffFitLevel(Ls.map(L => ({ L, V: ev[L].maint })));
                     const txt = m => m ? ffFormulaText(m).replace(/\(k−1\)|\bk\b/g, 'L') : '—', fit = m => m ? (m.err < 0.005 ? 'matches' : (100 * m.err).toFixed(1) + '% off') : 'need 2+ levels';
-                    return `<table class="sa-table" style="margin-top:4px"><thead><tr><th>Effect (since v4.2.46)</th><th>At level L</th><th class="sa-num">Fit</th></tr></thead><tbody>
+                    return `<table class="sa-table" style="margin-top:4px"><thead><tr><th>Effect${pk.pct != null ? ` at ${pk.pct}% work` : ''}</th><th>At level L</th><th class="sa-num">Fit</th></tr></thead><tbody>
                         <tr><td>${escapeHtml(unit)}</td><td><code>${escapeHtml(txt(fe))}</code></td><td class="sa-num">${fit(fe)}</td></tr>
                         <tr><td>Maintenance per tick</td><td><code>${escapeHtml(txt(fm))}</code></td><td class="sa-num">${fit(fm)}</td></tr></tbody></table>
-                        <div style="font-size:10px; color:var(--muted)">Levels seen: ${Ls.map(L => `${L}: ${escapeHtml(String(ev[L].effect ?? '—'))}${ev[L].maint != null ? ' / ' + escapeHtml(fmt(ev[L].maint)) : ''}`).join(' · ')}</div>`; })()}
+                        <div style="font-size:10px; color:var(--muted)">${pk.other ? `${pk.other} reading(s) at another work % left out. ` : ''}Levels seen: ${Ls.map(L => `${L}: ${escapeHtml(String(ev[L].effect ?? '—'))}${ev[L].maint != null ? ' / ' + escapeHtml(fmt(ev[L].maint)) : ''}`).join(' · ')}</div>`; })()}
                 <button class="sa-btn sa-ff-clear" data-n="${escapeHtml(nm)}" style="margin-top:4px">Clear ${escapeHtml(nm)}</button>
                 ${canShare ? `<button class="sa-btn sa-ff-share" data-n="${escapeHtml(nm)}" style="margin-top:4px" title="Share these formulas with every player (Known formulas)">★ Share with everyone</button>
                     ${ffShared()[nm] ? `<button class="sa-btn sa-ff-unshare" data-n="${escapeHtml(nm)}" style="margin-top:4px">Stop sharing</button>` : ''}` : ''}</details>`;
@@ -9379,8 +9393,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const list = ffLoad()[b.dataset.n] || [], res = Array.from(new Set(list.flatMap(x => Object.keys(x.costs)))), fits = {};
             res.forEach(r => { const m = ffFitRound(list.map(x => ({ S: x.from, E: x.to, T: x.costs[r] || 0 }))); if (m) fits[r] = { kind: m.kind, off: m.off, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err }; });
             // Effect and maintenance at level L go with it when they fit within 2% (since v4.2.50)
-            const ev = ffLoad()['__eff:' + b.dataset.n] || {}, Ls = Object.keys(ev).map(Number), effects = {}, effNote = [];   // why an effect isn't shared (since v4.2.52)
-            if (Ls.length) { const unit = (ev[Ls.find(L => ev[L].unit)] || {}).unit || 'Effect';
+            const ev = ffLoad()['__eff:' + b.dataset.n] || {}, pk = ffEffPick(ev), Ls = pk.Ls, effects = {}, effNote = [];   // why an effect isn't shared (since v4.2.52)
+            if (Ls.length) { const unit = ((ev[Ls.find(L => ev[L].unit)] || {}).unit || 'Effect') + (pk.pct != null ? ` (${pk.pct}% work)` : '');
                 [[unit, 'effect'], ['Maintenance per tick', 'maint']].forEach(([lab, k]) => { const m = ffFitLevel(Ls.map(L => ({ L, V: ev[L][k] })));
                     if (m && m.err <= 0.02) effects[lab] = { kind: m.kind, off: 0, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err };
                     else effNote.push(`${lab}: not shared (${m ? (100 * m.err).toFixed(1) + '% off, needs 2% or less' : 'needs readings at 2+ levels'})`); }); }
