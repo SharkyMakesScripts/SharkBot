@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.51
+// @version      4.2.52
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.51';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.52';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9379,12 +9379,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const list = ffLoad()[b.dataset.n] || [], res = Array.from(new Set(list.flatMap(x => Object.keys(x.costs)))), fits = {};
             res.forEach(r => { const m = ffFitRound(list.map(x => ({ S: x.from, E: x.to, T: x.costs[r] || 0 }))); if (m) fits[r] = { kind: m.kind, off: m.off, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err }; });
             // Effect and maintenance at level L go with it when they fit within 2% (since v4.2.50)
-            const ev = ffLoad()['__eff:' + b.dataset.n] || {}, Ls = Object.keys(ev).map(Number), effects = {};
+            const ev = ffLoad()['__eff:' + b.dataset.n] || {}, Ls = Object.keys(ev).map(Number), effects = {}, effNote = [];   // why an effect isn't shared (since v4.2.52)
             if (Ls.length) { const unit = (ev[Ls.find(L => ev[L].unit)] || {}).unit || 'Effect';
                 [[unit, 'effect'], ['Maintenance per tick', 'maint']].forEach(([lab, k]) => { const m = ffFitLevel(Ls.map(L => ({ L, V: ev[L][k] })));
-                    if (m && m.err <= 0.02) effects[lab] = { kind: m.kind, off: 0, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err }; }); }
+                    if (m && m.err <= 0.02) effects[lab] = { kind: m.kind, off: 0, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err };
+                    else effNote.push(`${lab}: not shared (${m ? (100 * m.err).toFixed(1) + '% off, needs 2% or less' : 'needs readings at 2+ levels'})`); }); }
+            else effNote.push('Effects: none saved (open the upgrade popup at 2+ amounts to read them)');
             const efT = m => ffFormulaText(m).replace(/\(k−1\)|\bk\b/g, 'L');
-            if (!confirm(`Share the ${b.dataset.n} formulas with every player?\n\n${[...Object.entries(fits).map(([r, m]) => r + ': ' + ffFormulaText(m)), ...Object.entries(effects).map(([r, m]) => r + ' at level L: ' + efT(m))].join('\n')}`)) return;
+            if (!confirm(`Share the ${b.dataset.n} formulas with every player?\n\n${[...Object.entries(fits).map(([r, m]) => r + ': ' + ffFormulaText(m)), ...Object.entries(effects).map(([r, m]) => r + ' at level L: ' + efT(m)), ...effNote].join('\n')}`)) return;
             share(b.dataset.n, fits, effects);
         }));
         view.querySelectorAll('.sa-ff-unshare').forEach(b => b.addEventListener('click', () => { if (confirm(`Stop sharing the ${b.dataset.n} formulas?`)) share(b.dataset.n, null); }));
