@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.54
+// @version      4.2.55
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.54';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.55';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9261,7 +9261,10 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     function ffFitLevel(pts) {
         pts = pts.filter(q => q.V != null && isFinite(q.V));
         if (pts.length < 2) return null;
-        const err = f => Math.max(...pts.map(q => q.V === 0 ? (Math.abs(f(q.L)) < 0.5 ? 0 : 1) : Math.abs(f(q.L) - q.V) / Math.abs(q.V)));
+        // The game shows effects rounded (whole numbers when small, "4.319 B" when big): a reading matches when the formula rounds to
+        // what was shown, and only the rest counts as error (since v4.2.55)
+        const shownTol = V => { const a = Math.abs(V); return a >= 1000 ? a * 0.0005 : Number.isInteger(V) ? 0.5 : 0.005; };
+        const err = f => Math.max(...pts.map(q => { const d = Math.max(0, Math.abs(f(q.L) - q.V) - shownTol(q.V)); return q.V === 0 ? (d > 0 ? 1 : 0) : d / Math.abs(q.V); }));
         const ls = (cols) => { const w = pts.map(q => q.V ? 1 / q.V : 1);
             if (cols.length === 1) { let a = 0, b = 0; pts.forEach((q, i) => { const x = cols[0](q.L) * w[i]; a += x * x; b += x * q.V * w[i]; }); return a ? [b / a] : null; }
             let a11 = 0, a12 = 0, a22 = 0, b1 = 0, b2 = 0; pts.forEach((q, i) => { const x1 = cols[0](q.L) * w[i], x2 = cols[1](q.L) * w[i], y = q.V * w[i]; a11 += x1 * x1; a12 += x1 * x2; a22 += x2 * x2; b1 += x1 * y; b2 += x2 * y; });
