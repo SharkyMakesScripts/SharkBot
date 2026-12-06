@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.53
+// @version      4.2.54
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.53';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.54';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9381,7 +9381,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                     ${ffShared()[nm] ? `<button class="sa-btn sa-ff-unshare" data-n="${escapeHtml(nm)}" style="margin-top:4px">Stop sharing</button>` : ''}` : ''}</details>`;
         }).join('') + `<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px">
                 <button class="sa-btn" id="sa-ff-clearknown" title="Delete your saved points for facilities whose formula is already shared">Delete results already known (★)</button>
-                <button class="sa-btn sa-btn-danger" id="sa-ff-clearall">Delete all my results</button></div>` + '<div style="font-size:10px; color:var(--muted); margin-top:6px">Tips: start from the same level and set Upgrade amount to 1, 2, 3, 4, 5, 10, 20, 50, 100, 200, 500 and 1,000. Turn off any cost card first. Green = matches every point; amber/red = more points needed or a different shape. Formulas aren\'t used by other calculators until Sharky adds them.</div>';
+                <button class="sa-btn sa-btn-danger" id="sa-ff-clearall">Clear all saved formulas</button>${canShare && Object.keys(ffShared()).length ? '<button class="sa-btn sa-btn-danger" id="sa-ff-clearshared" title="Stop sharing every ★ formula with players">Clear all shared formulas (★)</button>' : ''}</div>` + '<div style="font-size:10px; color:var(--muted); margin-top:6px">Tips: start from the same level and set Upgrade amount to 1, 2, 3, 4, 5, 10, 20, 50, 100, 200, 500 and 1,000. Turn off any cost card first. Green = matches every point; amber/red = more points needed or a different shape. Formulas aren\'t used by other calculators until Sharky adds them.</div>';
         view.querySelectorAll('.sa-ff-del').forEach(b => b.addEventListener('click', () => { const a = ffLoad(); a[b.dataset.n].splice(+b.dataset.i, 1); if (!a[b.dataset.n].length) delete a[b.dataset.n]; GM_setValue(FF_KEY, a); ffSig = ''; renderFormulaFinder(); }));
         const share = async (nm, fits, effects) => {
             try { const r = await gmPost(shareUrl(), Object.assign({ action: 'setformula', user: adminCreds.user, pass: adminCreds.pass, name: nm, fits, effects: fits == null ? undefined : effects || {} }, regIdentity()));
@@ -9404,6 +9404,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             share(b.dataset.n, fits, effects);
         }));
         view.querySelectorAll('.sa-ff-unshare').forEach(b => b.addEventListener('click', () => { if (confirm(`Stop sharing the ${b.dataset.n} formulas?`)) share(b.dataset.n, null); }));
+        // Since v4.2.54: the owner stops sharing every ★ formula at once
+        view.querySelector('#sa-ff-clearshared')?.addEventListener('click', async () => {
+            if (!confirm(`Stop sharing all ${Object.keys(ffShared()).length} shared formulas (★)? Every player loses them from Known formulas. Your own saved results stay.`)) return;
+            try { const r = await gmPost(shareUrl(), Object.assign({ action: 'setformula', user: adminCreds.user, pass: adminCreds.pass, clearAll: true }, regIdentity()));
+                if (!r || !r.ok) throw new Error((r && r.error) || 'refused'); allianceSave(Object.assign({}, GM_getValue('sa-alliance-cfg', null) || {}, { formulas: r.formulas || {} })); }
+            catch (e) { alert('Not cleared: ' + e.message); }
+            renderFormulaFinder();
+        });
         view.querySelector('#sa-ff-clearall')?.addEventListener('click', () => { if (!confirm('Delete every Formula Finder result saved on this computer? Shared formulas (★) stay.')) return; GM_setValue(FF_KEY, {}); ffSig = ''; renderFormulaFinder(); });
         view.querySelector('#sa-ff-clearknown')?.addEventListener('click', () => {
             const a = ffLoad(), known = Object.keys(a).filter(n => ffShared()[n]);
