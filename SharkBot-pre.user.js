@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.74
+// @version      4.3.1
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.74';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.3.1';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9462,7 +9462,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const res = [...new Set(Ls.flatMap(L => Object.keys(ev[L].mres || {})))];
             const star = Object.keys(shared).some(k => low(k) === low(n));
             const c = (ok, txt) => `<td style="text-align:center; color:${ok ? 'var(--good, #3c3)' : 'var(--muted)'}">${ok ? '✓' : '·'}${txt ? ` <span style="font-size:10px">${txt}</span>` : ''}</td>`;
-            const done = costs >= 4 && has(x => x.effect) && star;
+            // Verified (locked) facilities count as done too (since v4.3.1)
+            const ver = Object.keys(shared).some(k => low(k) === low(n) && shared[k].verified);
+            const done = ver || (costs >= 4 && has(x => x.effect) && star);
             return { done, name: n, html: `<tr><td>${escapeHtml(n)}</td>${c(costs >= 4, costs ? costs : '')}${c(has(x => x.effect))}${c(has(x => x.maint) || has(x => x.maintE))}${c(res.length && res.every(r => has(x => (x.mres || {})[r])), res.join(', '))}${c(has(x => x.eng))}${c(star)}</tr>` };
         });
         const n = rows.filter(r => r.done).length, open = rows.filter(r => !r.done);   // done facilities are hidden (since v4.2.74)
