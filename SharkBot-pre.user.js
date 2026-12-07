@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.62
+// @version      4.2.63
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.62';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.63';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9286,7 +9286,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (pts.length < 2) return null;
         // The game shows effects rounded (whole numbers when small, "4.319 B" when big): a reading matches when the formula rounds to
         // what was shown, and only the rest counts as error (since v4.2.55)
-        const shownTol = V => { const a = Math.abs(V); return a >= 1000 ? a * 0.0005 : Number.isInteger(V) ? 1 : 0.005; };   // whole numbers: rounded up or down (since v4.2.60, e.g. Coal per tick)
+        const shownTol = V => { const a = Math.abs(V); return a >= 1000 ? 0.005 * Math.pow(10, 3 * Math.floor(Math.log10(a) / 3)) + 1 : Number.isInteger(V) ? 1 : 0.005; };   // big: SharkBot keeps 2 decimals of K/M/B ("2.40 K" = 2,395 to 2,405), since v4.2.63   // whole numbers: rounded up or down (since v4.2.60, e.g. Coal per tick)
         const err = f => Math.max(...pts.map(q => { const d = Math.max(0, Math.abs(f(q.L) - q.V) - shownTol(q.V)); return q.V === 0 ? (d > 0 ? 1 : 0) : d / Math.abs(q.V); }));
         const ls = (cols) => { const w = pts.map(q => q.V ? 1 / q.V : 1);
             if (cols.length === 1) { let a = 0, b = 0; pts.forEach((q, i) => { const x = cols[0](q.L) * w[i]; a += x * x; b += x * q.V * w[i]; }); return a ? [b / a] : null; }
@@ -9306,7 +9306,25 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (best.kind === 'pow') for (const p of [Math.round(best.p * 10) / 10, Math.round(best.p * 20) / 20, best.p]) for (let sb = 1; sb <= 3; sb++) for (const a of [0, nice(best.b, sb), nice(best.a, 1), nice(best.a, 2), nice(best.a, 3)]) rc.push({ kind: 'pow', off: 0, p, a, b: nice(best.b, sb), simple: sb });
         else for (let sa = 1; sa <= 3; sa++) rc.push({ kind: 'exp', off: 0, r: best.r, a: nice(best.a, sa), simple: sa });
         rc.forEach(c => c.err = err(val(c)));
-        return rc.filter(c => c.err <= tol).sort((x, y) => x.simple - y.simple || x.err - y.err)[0] || best;
+        const old = rc.filter(c => c.err <= tol).sort((x, y) => x.simple - y.simple || x.err - y.err)[0] || best;
+        // Most readings matched wins (since v4.2.63): a few odd readings (often small whole numbers the game rounds its own way) no longer
+        // drag the formula off. Round-number formulas through the biggest reading are tried too; the readings a formula doesn't match
+        // are set aside and listed. It needs at least 3/4 of the readings, and 3 or more.
+        const hits = f => pts.filter(q => { const d = Math.abs(f(q.L) - q.V); return q.V === 0 ? d < 0.5 : d <= shownTol(q.V) + 1e-9; });
+        const top = pts.reduce((x, q) => q.L > x.L ? q : x, pts[0]);
+        const extra = [];
+        if (top.L > 1 && top.V) for (let p = 0.05; p <= 4.0001; p += 0.01) { const pp = Math.round(p * 100) / 100;
+            for (let sg = 1; sg <= 3; sg++) extra.push({ kind: 'pow', off: 0, p: pp, a: 0, b: nice(top.V / Math.pow(top.L, pp), sg), simple: sg + (Math.round(pp * 10) === pp * 10 ? 0 : Math.round(pp * 20) === pp * 20 ? 1 : 2) }); }
+        const pool = [...rc, ...extra, ...cands.slice(0, 50).map(c => Object.assign({ simple: 9 }, c))];
+        const need = Math.max(3, Math.ceil(pts.length * 0.75));
+        let win = null;
+        pool.forEach(c => { const h = hits(val(c)).length; if (h < need) return; c.hits = h;
+            if (!win || h > win.hits || (h === win.hits && (c.simple < win.simple || (c.simple === win.simple && err(val(c)) < err(val(win)))))) win = c; });
+        if (!win || win.hits <= hits(val(old)).length) return old;
+        const hs = new Set(hits(val(win)));
+        const aside = pts.filter(q => !hs.has(q)).map(q => q.L);
+        const kept = pts.filter(q => hs.has(q));
+        return Object.assign({}, win, { err: kept.length ? Math.max(0, ...kept.map(q => { const d = Math.max(0, Math.abs(val(win)(q.L) - q.V) - shownTol(q.V)); return q.V ? d / Math.abs(q.V) : 0; })) : 0, aside });
     }
     function ffFormulaText(m) {
         if (!m) return '—';
@@ -9397,7 +9415,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 ${(() => { const ev = all['__eff:' + nm] || {}, pk = ffEffPick(ev), Ls = pk.Ls; if (!Ls.length) return '';
                     const unit = (ev[Ls.find(L => ev[L].unit)] || {}).unit || 'effect';
                     const fe = ffFitLevel(Ls.map(L => ({ L, V: ev[L].effect }))), fm = ffFitLevel(Ls.map(L => ({ L, V: ev[L].maint }))), fg = ffFitLevel(Ls.map(L => ({ L, V: ev[L].eng })));
-                    const txt = m => m ? ffFormulaText(m).replace(/\(k−1\)|\bk\b/g, 'L') : '—', fit = m => m ? (m.err < 0.005 ? 'matches' : (100 * m.err).toFixed(1) + '% off') : 'need 2+ levels';
+                    const txt = m => m ? ffFormulaText(m).replace(/\(k−1\)|\bk\b/g, 'L') : '—', fit = m => m ? (m.err < 0.005 ? 'matches' : (100 * m.err).toFixed(1) + '% off') + (m.aside && m.aside.length ? ` · set aside: level${m.aside.length > 1 ? 's' : ''} ${m.aside.join(', ')}` : '') : 'need 2+ levels';
                     return `<table class="sa-table" style="margin-top:4px"><thead><tr><th>Effect${pk.pct != null ? ` at ${pk.pct}% work` : ''}</th><th>At level L</th><th class="sa-num">Fit</th></tr></thead><tbody>
                         <tr><td>${escapeHtml(unit)}</td><td><code>${escapeHtml(txt(fe))}</code></td><td class="sa-num">${fit(fe)}</td></tr>
                         <tr><td>Maintenance per tick</td><td><code>${escapeHtml(txt(fm))}</code></td><td class="sa-num">${fit(fm)}</td></tr>
