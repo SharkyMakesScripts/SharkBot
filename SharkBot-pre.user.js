@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.3.1
+// @version      4.4.0
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.3.1';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.4.0';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9525,6 +9525,21 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const t = fmt(v), u = t.match(/[A-Za-z]+$/), e = Math.floor(Math.log10(Math.abs(v)) / 3) * 3;
         return u ? `${+(v / Math.pow(10, e)).toFixed(3)} ${u[0]}` : t;
     }
+    // What ★ Share sends for one facility (since v4.4.0, shared by the one-facility and the Share all buttons)
+    function ffShareBuild(nm) {
+            const list = ffLoad()[nm] || [], res = Array.from(new Set(list.flatMap(x => Object.keys(x.costs)))), fits = {};
+            res.forEach(r => { const m = ffFitRound(list.map(x => ({ S: x.from, E: x.to, T: x.costs[r] || 0 }))); if (m) fits[r] = { kind: m.kind, off: m.off, start: m.start || 0, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err }; });
+            // Effect and maintenance at level L go with it when they fit within 2% (since v4.2.50)
+            const ev = ffLoad()['__eff:' + nm] || {}, pk = ffEffPick(ev), Ls = pk.Ls, effects = {}, effNote = [];   // why an effect isn't shared (since v4.2.52)
+            if (Ls.length) { const unit = ((ev[Ls.find(L => ev[L].unit)] || {}).unit || 'Effect') + (pk.pct != null ? ` (${pk.pct}% work)` : '');
+                [[unit, 'effect'], ['Maintenance per tick', 'maint'], ...(Ls.some(L => ev[L].eng) ? [['Engineers needed', 'eng']] : []), ...(Ls.some(L => ev[L].maintE) ? [['Energy per tick', 'maintE']] : []),
+                    ...[...new Set(Ls.flatMap(L => Object.keys(ev[L].mres || {})))].map(r => [r + ' per tick', 'mres:' + r])].forEach(([lab, k]) => {
+                    const m = ffFitLevel(Ls.map(L => ({ L, V: k.startsWith('mres:') ? (ev[L].mres || {})[k.slice(5)] : ev[L][k] })));
+                    if (m && m.err <= 0.02) effects[lab] = { step: m.step || 0, kind: m.kind, off: 0, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err };
+                    else effNote.push(`${lab}: not shared (${m ? (100 * m.err).toFixed(1) + '% off, needs 2% or less' : 'needs readings at 2+ levels'})`); }); }
+            else effNote.push('Effects: none saved (open the upgrade popup at 2+ amounts to read them)');
+            return { fits, effects, effNote };
+    }
     function renderFormulaFinder0() {
         const view = document.getElementById('sa-ff-view'); if (!view) return;
         const all = ffLoad(), names = Object.keys(all).filter(n => !n.startsWith('__eff:')).sort();
@@ -9570,7 +9585,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                         : `<button class="sa-btn sa-ff-unshare" data-n="${escapeHtml(nm)}" style="margin-top:4px">Stop sharing</button> <button class="sa-btn sa-ff-lock" data-n="${escapeHtml(nm)}" data-lock="1" style="margin-top:4px" title="Mark the shared formula as verified: kept by Clear all shared, and can't be replaced until unlocked">🔒 Lock as verified</button>`) : ''}` : ''}</details>`;
         }).join('') + `<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px">
                 <button class="sa-btn" id="sa-ff-clearknown" title="Delete your saved points for facilities whose formula is already shared">Delete results already known (★)</button>
-                <button class="sa-btn sa-btn-danger" id="sa-ff-clearall">Clear all saved formulas</button>${canShare && Object.keys(ffShared()).length ? '<button class="sa-btn sa-btn-danger" id="sa-ff-clearshared" title="Stop sharing every ★ formula with players">Clear all shared formulas (★)</button>' : ''}</div>` + '<div style="font-size:10px; color:var(--muted); margin-top:6px">Tips: start from the same level and set Upgrade amount to 1, 2, 3, 4, 5, 10, 20, 50, 100, 200, 500 and 1,000. Turn off any cost card first. Green = matches every point; amber/red = more points needed or a different shape. Formulas aren\'t used by other calculators until Sharky adds them.</div>';
+                ${canShare ? '<button class="sa-btn" id="sa-ff-shareall" title="Share every facility whose costs fit well and that is new or differs from the shared one (locked ones are skipped)">★ Share all new formulas</button>' : ''}<button class="sa-btn sa-btn-danger" id="sa-ff-clearall">Clear all saved formulas</button>${canShare && Object.keys(ffShared()).length ? '<button class="sa-btn sa-btn-danger" id="sa-ff-clearshared" title="Stop sharing every ★ formula with players">Clear all shared formulas (★)</button>' : ''}</div>` + '<div style="font-size:10px; color:var(--muted); margin-top:6px">Tips: start from the same level and set Upgrade amount to 1, 2, 3, 4, 5, 10, 20, 50, 100, 200, 500 and 1,000. Turn off any cost card first. Green = matches every point; amber/red = more points needed or a different shape. Formulas aren\'t used by other calculators until Sharky adds them.</div>';
         view.querySelectorAll('.sa-ff-del').forEach(b => b.addEventListener('click', () => { const a = ffLoad(); a[b.dataset.n].splice(+b.dataset.i, 1); if (!a[b.dataset.n].length) delete a[b.dataset.n]; GM_setValue(FF_KEY, a); ffSig = ''; renderFormulaFinder(); }));
         const share = async (nm, fits, effects) => {
             try { const r = await gmPost(shareUrl(), Object.assign({ action: 'setformula', user: adminCreds.user, pass: adminCreds.pass, name: nm, fits, effects: fits == null ? undefined : effects || {} }, regIdentity()));
@@ -9579,21 +9594,34 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             renderFormulaFinder();
         };
         view.querySelectorAll('.sa-ff-share').forEach(b => b.addEventListener('click', () => {
-            const list = ffLoad()[b.dataset.n] || [], res = Array.from(new Set(list.flatMap(x => Object.keys(x.costs)))), fits = {};
-            res.forEach(r => { const m = ffFitRound(list.map(x => ({ S: x.from, E: x.to, T: x.costs[r] || 0 }))); if (m) fits[r] = { kind: m.kind, off: m.off, start: m.start || 0, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err }; });
-            // Effect and maintenance at level L go with it when they fit within 2% (since v4.2.50)
-            const ev = ffLoad()['__eff:' + b.dataset.n] || {}, pk = ffEffPick(ev), Ls = pk.Ls, effects = {}, effNote = [];   // why an effect isn't shared (since v4.2.52)
-            if (Ls.length) { const unit = ((ev[Ls.find(L => ev[L].unit)] || {}).unit || 'Effect') + (pk.pct != null ? ` (${pk.pct}% work)` : '');
-                [[unit, 'effect'], ['Maintenance per tick', 'maint'], ...(Ls.some(L => ev[L].eng) ? [['Engineers needed', 'eng']] : []), ...(Ls.some(L => ev[L].maintE) ? [['Energy per tick', 'maintE']] : []),
-                    ...[...new Set(Ls.flatMap(L => Object.keys(ev[L].mres || {})))].map(r => [r + ' per tick', 'mres:' + r])].forEach(([lab, k]) => {
-                    const m = ffFitLevel(Ls.map(L => ({ L, V: k.startsWith('mres:') ? (ev[L].mres || {})[k.slice(5)] : ev[L][k] })));
-                    if (m && m.err <= 0.02) effects[lab] = { step: m.step || 0, kind: m.kind, off: 0, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err };
-                    else effNote.push(`${lab}: not shared (${m ? (100 * m.err).toFixed(1) + '% off, needs 2% or less' : 'needs readings at 2+ levels'})`); }); }
-            else effNote.push('Effects: none saved (open the upgrade popup at 2+ amounts to read them)');
+            const { fits, effects, effNote } = ffShareBuild(b.dataset.n);
             const efT = m => ffFormulaText(m).replace(/\(k−1\)|\bk\b/g, 'L');
             if (!confirm(`Share the ${b.dataset.n} formulas with every player?\n\n${[...Object.entries(fits).map(([r, m]) => r + ': ' + ffFormulaText(m)), ...Object.entries(effects).map(([r, m]) => r + ' at level L: ' + efT(m)), ...effNote].join('\n')}`)) return;
             share(b.dataset.n, fits, effects);
         }));
+        // Share all new formulas (since v4.4.0): facilities whose costs fit well (4+ readings, within 0.5%) that aren't shared yet or are
+        // in the Incorrect group; locked ones are skipped. One confirm lists them, then each is sent in turn.
+        view.querySelector('#sa-ff-shareall')?.addEventListener('click', async () => {
+            const sh = ffShared(), all = ffLoad(), pick = [];
+            Object.keys(all).filter(n => !n.startsWith('__eff:')).forEach(n => {
+                const cur = Object.keys(sh).find(k => k.toLowerCase() === n.toLowerCase());
+                if (cur && sh[cur].verified) return;
+                const list = all[n] || []; if (list.length < 4) return;
+                const b = ffShareBuild(n), rs = Object.values(b.fits); if (!rs.length || rs.some(m => !(m.err < 0.005))) return;
+                if (cur && ffStatus(cur, sh[cur]).group !== 'incorrect') return;
+                pick.push([n, b]); });
+            if (!pick.length) { alert('Nothing new to share: every facility with good readings is already shared and matches.'); return; }
+            if (!confirm(`Share ${pick.length} facilit${pick.length > 1 ? 'ies' : 'y'} with every player?\n\n${pick.map(([n, b]) => `${n}: ${Object.keys(b.fits).length} costs, ${Object.keys(b.effects).length} effects`).join('\n')}`)) return;
+            let ok = 0, last = null; const fails = [];
+            for (const [n, b] of pick) {
+                try { const r = await gmPost(shareUrl(), Object.assign({ action: 'setformula', user: adminCreds.user, pass: adminCreds.pass, name: n, fits: b.fits, effects: b.effects }, regIdentity()));
+                    if (!r || !r.ok) throw new Error((r && r.error) || 'refused'); ok++; last = r; }
+                catch (e) { fails.push(n + ': ' + e.message); }
+            }
+            if (last) allianceSave(Object.assign({}, GM_getValue('sa-alliance-cfg', null) || {}, { formulas: last.formulas || {} }));
+            alert(`Shared ${ok} of ${pick.length}.` + (fails.length ? '\n\nNot shared:\n' + fails.join('\n') : ''));
+            renderFormulaFinder();
+        });
         // Lock / unlock a shared formula as verified (since v4.2.71)
         view.querySelectorAll('.sa-ff-lock').forEach(b => b.addEventListener('click', async () => {
             const lock = b.dataset.lock === '1';
