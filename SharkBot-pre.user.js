@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.66
+// @version      4.2.68
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.66';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.68';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9207,7 +9207,21 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // Fit one resource: pts = [{ S, E, T }] (total cost from level S to E)
     // Since v4.2.39: game formulas use round numbers (8e8 + 8e8·(k−1)^2.2), so the best fit is snapped to the simplest round
     // numbers that still match (within the game's display rounding), and a point that doesn't fit the rest is set aside
-    function ffFitRound(all) {
+    // Fit cache (since v4.2.68): fitting is slow (the Formula Finder view took ~6 s per redraw), and the same readings always give the
+    // same formula, so each result is kept by its readings, in memory and saved (newest 400), and only new readings are fitted again
+    const FF_FIT_VER = 1;
+    let ffCache = null, ffCacheDirty = false;
+    function ffCached(kind, pts, fn) {
+        if (!ffCache) { const c = GM_getValue('sa-ff-fitcache', null); ffCache = c && c.v === FF_FIT_VER ? c.m : {}; }
+        const key = kind + ':' + JSON.stringify(pts);
+        if (key in ffCache) { const v = ffCache[key]; delete ffCache[key]; ffCache[key] = v; return v ? JSON.parse(JSON.stringify(v)) : v; }
+        const v = fn(pts); ffCache[key] = v ? JSON.parse(JSON.stringify(v)) : null;
+        const ks = Object.keys(ffCache); if (ks.length > 400) ks.slice(0, ks.length - 400).forEach(k => delete ffCache[k]);
+        if (!ffCacheDirty) { ffCacheDirty = true; setTimeout(() => { ffCacheDirty = false; GM_setValue('sa-ff-fitcache', { v: FF_FIT_VER, m: ffCache }); }, 2000); }
+        return v;
+    }
+    function ffFitRound(all) { return ffCached('c', all.map(q => ({ S: q.S, E: q.E, T: q.T })), ffFitRound0); }
+    function ffFitRound0(all) {
         let pts = all.slice(), out = [];
         let m = ffFit(pts);
         for (let i = 0; i < 2 && m && m.err > 0.005 && pts.length > 4; i++) {   // set aside a point if the rest fit far better without it
@@ -9223,12 +9237,12 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (m.kind === 'pow') {
             for (const p of [Math.round(m.p * 10) / 10, Math.round(m.p * 20) / 20, m.p]) for (let sb = 1; sb <= 3; sb++) {
                 const b = nice(m.b, sb);
-                for (const a of [0, b, nice(m.a, 1), nice(m.a, 2), nice(m.a, 3)]) cands.push({ kind: 'pow', off: m.off, p, a, b, simple: sb + (a === 0 || a === b ? 0 : String(a).replace(/[^1-9]/g, '').length) + (p === Math.round(p * 10) / 10 ? 0 : 1) });
+                for (const a of [0, b, nice(m.a, 1), nice(m.a, 2), nice(m.a, 3)]) cands.push({ kind: 'pow', off: m.off, start: m.start, p, a, b, simple: sb + (a === 0 || a === b ? 0 : String(a).replace(/[^1-9]/g, '').length) + (p === Math.round(p * 10) / 10 ? 0 : 1) });
             }
         } else for (const r of [Math.round(m.r * 100) / 100, Math.round(m.r * 1000) / 1000]) for (let sa = 1; sa <= 3; sa++) {
-            cands.push({ kind: 'exp', off: m.off, r, a: nice(m.a, sa), simple: sa });
-            const a2 = m.off ? m.a / r : m.a * r;   // the same curve counted from the other level (a·r^k = a·r · r^(k−1))
-            cands.push({ kind: 'exp', off: 1 - m.off, r, a: nice(a2, sa), simple: sa });
+            cands.push({ kind: 'exp', off: m.off, start: m.start, r, a: nice(m.a, sa), simple: sa });
+            if (!m.start) { const a2 = m.off ? m.a / r : m.a * r;   // the same curve counted from the other level (a·r^k = a·r · r^(k−1))
+                cands.push({ kind: 'exp', off: 1 - m.off, r, a: nice(a2, sa), simple: sa }); }
         }
         const tol = Math.max(0.005, (m.err || 0) * 1.2);
         // Rounded levels can match exactly: prefer a candidate that hits every point to the unit
@@ -9241,14 +9255,28 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
     // The game rounds each level's cost to a whole number (since v4.2.44): short ranges add the rounded levels one by one;
     // long ones use the smooth sum, where rounding no longer matters
-    function ffLevel(m, k) { const j = k - m.off; return m.kind === 'pow' ? m.a + m.b * Math.pow(j, m.p) : m.a * Math.pow(m.r, j); }
+    function ffLevel(m, k) { if (m.start && k <= m.start) return 0; const j = k - m.off; return m.kind === 'pow' ? m.a + m.b * Math.pow(j, m.p) : m.a * Math.pow(m.r, j); }
     function ffEval(m, S, E) {
         if (E - S <= 5000) { let t = 0; for (let k = S + 1; k <= E; k++) t += Math.round(ffLevel(m, k)); return t; }
+        if (m.start) { S = Math.max(S, m.start); if (E <= S) return 0; }
         const lo = S + 1 - m.off, hi = E - m.off;
         if (m.kind === 'pow') return m.a * (E - S) + m.b * sumPowQuick(lo, hi, m.p);
         const n = hi - lo + 1; return n <= 0 ? 0 : m.a * Math.pow(m.r, lo) * (Math.pow(m.r, n) - 1) / (m.r - 1);
     }
+    // Costs that only start at a later level (since v4.2.67, e.g. Blast Furnace steel from level 12): readings that cost none of a
+    // resource set where it starts. Each level k after the start costs a + b·(k − start)^p (or k − start − 1); levels up to it cost 0.
     function ffFit(pts) {
+        const base = ffFit0(pts);
+        const pos = pts.filter(q => q.T > 0); if (!pos.length) return base;
+        const zt = Math.max(0, ...pts.filter(q => q.T === 0).map(q => q.E)); if (!zt || pos.some(q => q.E <= zt)) return base;
+        let best = base;
+        for (let st = zt; st <= zt + 2; st++) {
+            const m = ffFit0(pts.map(q => ({ S: Math.max(q.S, st) - st, E: Math.max(q.E, st) - st, T: q.T })));
+            if (m && (!best || m.err < best.err - 1e-9)) best = Object.assign(m, { off: m.off + st, start: st });
+        }
+        return best;
+    }
+    function ffFit0(pts) {
         if (pts.length < 2) return null;
         const err = (pred) => Math.max(...pts.map((q, i) => q.T === 0 ? (Math.abs(pred[i]) < 0.5 ? 0 : 1) : Math.abs(pred[i] - q.T) / Math.abs(q.T)));
         const ls = (cols) => {   // weighted least squares, relative error (1/T), 1 or 2 columns
@@ -9288,7 +9316,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         return best;
     }
     // Fit a value per level (effects, maintenance): pts = [{ L, V }]; V = a + b·L^p or a·r^L, snapped to round numbers
-    function ffFitLevel(pts) {
+    function ffFitLevel(pts) { return ffCached('l', pts.filter(q => q.V != null && isFinite(q.V)).map(q => ({ L: q.L, V: q.V })), ffFitLevel0); }
+    function ffFitLevel0(pts) {
         pts = pts.filter(q => q.V != null && isFinite(q.V));
         if (pts.length < 2) return null;
         // The game shows effects rounded (whole numbers when small, "4.319 B" when big): a reading matches when the formula rounds to
@@ -9337,9 +9366,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (!m) return '—';
         // Big numbers in the game's units (800 M, 1.2 T) since v4.2.40
         const n = v => Math.abs(v) >= 1e4 ? fmt(Number(v.toPrecision(4))).replace(/\.0+(?=\s|$)/, '').replace(/(\.\d*?)0+(?=\s|$)/, '$1') : String(Number(v.toPrecision(4)));
-        const k = m.off ? '(k−1)' : 'k';
-        if (m.kind === 'pow') return `${m.a ? n(m.a) + ' + ' : ''}${n(m.b)} · ${k}^${m.p}`;
-        return `${n(m.a)} · ${m.r.toFixed(3)}^${k}`;
+        const k = m.off ? `(k−${m.off})` : 'k', from = m.start ? `, from level ${!m.a && m.kind === 'pow' ? m.off + 1 : m.start + 1}` : '';
+        if (m.kind === 'pow') return `${m.a ? n(m.a) + ' + ' : ''}${n(m.b)} · ${k}^${m.p}${from}`;
+        return `${n(m.a)} · ${m.r.toFixed(3)}^${k}${from}`;
     }
     // Formula hub (since v4.2.41): every formula SharkBot knows (built in, or shared by Sharky for everyone) and what's still unknown
     // Shown like the Formula Finder's results (since v4.2.45): one line per resource, k = the level you reach
@@ -9483,7 +9512,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         };
         view.querySelectorAll('.sa-ff-share').forEach(b => b.addEventListener('click', () => {
             const list = ffLoad()[b.dataset.n] || [], res = Array.from(new Set(list.flatMap(x => Object.keys(x.costs)))), fits = {};
-            res.forEach(r => { const m = ffFitRound(list.map(x => ({ S: x.from, E: x.to, T: x.costs[r] || 0 }))); if (m) fits[r] = { kind: m.kind, off: m.off, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err }; });
+            res.forEach(r => { const m = ffFitRound(list.map(x => ({ S: x.from, E: x.to, T: x.costs[r] || 0 }))); if (m) fits[r] = { kind: m.kind, off: m.off, start: m.start || 0, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err }; });
             // Effect and maintenance at level L go with it when they fit within 2% (since v4.2.50)
             const ev = ffLoad()['__eff:' + b.dataset.n] || {}, pk = ffEffPick(ev), Ls = pk.Ls, effects = {}, effNote = [];   // why an effect isn't shared (since v4.2.52)
             if (Ls.length) { const unit = ((ev[Ls.find(L => ev[L].unit)] || {}).unit || 'Effect') + (pk.pct != null ? ` (${pk.pct}% work)` : '');
