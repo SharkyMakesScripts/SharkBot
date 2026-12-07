@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.68
+// @version      4.2.70
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.68';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.70';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9316,7 +9316,24 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         return best;
     }
     // Fit a value per level (effects, maintenance): pts = [{ L, V }]; V = a + b·L^p or a·r^L, snapped to round numbers
-    function ffFitLevel(pts) { return ffCached('l', pts.filter(q => q.V != null && isFinite(q.V)).map(q => ({ L: q.L, V: q.V })), ffFitLevel0); }
+    function ffFitLevel(pts) { return ffCached('l2', pts.filter(q => q.V != null && isFinite(q.V)).map(q => ({ L: q.L, V: q.V })), ffFitLevelStep); }
+    // Effects shown in steps (since v4.2.69): Gold Mines' 0.3, 0.6, 1.2, 1.5… are 0.3 × a whole number, the whole number being
+    // round(L^1.2). When every reading is a multiple of one step (0.05 to 1) and some aren't whole, the whole numbers are fitted and the
+    // formula is step × round(…)
+    function ffFitLevelStep(pts) {
+        const plain = ffFitLevel0(pts);
+        const nz = pts.filter(q => q.V); if (nz.length < 3 || nz.every(q => Number.isInteger(q.V))) return plain;
+        const near = x => Math.abs(x - Math.round(x)) < 1e-6;
+        let step = null;
+        for (let k = 20; k >= 1; k--) { const q = k / 20; if (nz.every(p => near(p.V / q))) { step = q; break; } }
+        if (!step) return plain;
+        const m = ffFitLevel0(pts.map(p => ({ L: p.L, V: Math.round(p.V / step) })));
+        if (!m) return plain;
+        const val = L => step * Math.round(m.kind === 'pow' ? m.a + m.b * Math.pow(L, m.p) : m.a * Math.pow(m.r, L));
+        const bad = pts.filter(p => Math.abs(val(p.L) - p.V) > step / 2 + 1e-9);
+        const out = Object.assign({}, m, { step, err: bad.length ? Math.max(...bad.map(p => Math.abs(val(p.L) - p.V) / Math.max(Math.abs(p.V), step))) : 0, aside: bad.map(p => p.L) });
+        return !plain || out.err < plain.err - 1e-9 || (out.err === plain.err && (out.aside.length <= (plain.aside || []).length)) ? out : plain;
+    }
     function ffFitLevel0(pts) {
         pts = pts.filter(q => q.V != null && isFinite(q.V));
         if (pts.length < 2) return null;
@@ -9366,6 +9383,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (!m) return '—';
         // Big numbers in the game's units (800 M, 1.2 T) since v4.2.40
         const n = v => Math.abs(v) >= 1e4 ? fmt(Number(v.toPrecision(4))).replace(/\.0+(?=\s|$)/, '').replace(/(\.\d*?)0+(?=\s|$)/, '$1') : String(Number(v.toPrecision(4)));
+        if (m.kind === 'pow' && !m.a && !m.b) return '0';
+        if (m.step) return `${m.step} × round(${ffFormulaText(Object.assign({}, m, { step: 0 }))})`;
         const k = m.off ? `(k−${m.off})` : 'k', from = m.start ? `, from level ${!m.a && m.kind === 'pow' ? m.off + 1 : m.start + 1}` : '';
         if (m.kind === 'pow') return `${m.a ? n(m.a) + ' + ' : ''}${n(m.b)} · ${k}^${m.p}${from}`;
         return `${n(m.a)} · ${m.r.toFixed(3)}^${k}${from}`;
@@ -9401,6 +9420,35 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         return { Ls: by[k], pct: +k, other: Ls.length - by[k].length };
     }
     function ffShared() { return (GM_getValue('sa-alliance-cfg', null) || {}).formulas || {}; }
+    // Shared facility groups (since v4.2.70): each shared ★ facility is checked against the readings on this computer.
+    // Incorrect: a cost or effect you found fits well but differs from the shared one, or isn't shared. Assumed: shared, but your readings
+    // are few (under 5), fit loosely (over 0.5% off), or there are none here. Known: everything matches.
+    function ffStatus(name, sh) {
+        const all = ffLoad(), low = String(name).toLowerCase(), key = Object.keys(all).find(k => !k.startsWith('__eff:') && k.toLowerCase() === low);
+        const bad = [], loose = [];
+        if (!key) return { group: 'assumed', why: ['no readings on this computer to check'] };
+        const list = all[key], res = Array.from(new Set(list.flatMap(x => Object.keys(x.costs))));
+        if (list.length < 5) loose.push(`only ${list.length} cost readings`);
+        res.forEach(r => { const m = ffFitRound(list.map(x => ({ S: x.from, E: x.to, T: x.costs[r] || 0 }))), sm = (sh.fits || {})[r];
+            if (!m) return;
+            if (!sm) { if (m.err < 0.02) bad.push(r + ' cost not shared'); return; }
+            if (ffFormulaText(sm) !== ffFormulaText(m)) { if (m.err < 0.005) bad.push(`${r} cost differs (yours: ${ffFormulaText(m)})`); else loose.push(`${r} cost: yours ${(100 * m.err).toFixed(1)}% off`); }
+            else if (m.err >= 0.005) loose.push(`${r} cost ${(100 * m.err).toFixed(1)}% off`); });
+        const ev = all['__eff:' + key] || {}, pk = ffEffPick(ev), Ls = pk.Ls;
+        if (Ls.length >= 2) {
+            const strip = t => String(t).replace(/\s*\(.*\)$/, '').trim().toLowerCase(), se = {};
+            Object.keys(sh.effects || {}).forEach(k => se[strip(k)] = sh.effects[k]);
+            const unit = (ev[Ls.find(L => ev[L].unit)] || {}).unit || 'effect';
+            const rows = [[unit, x => x.effect], ['Maintenance per tick', x => x.maint], ['Energy per tick', x => x.maintE], ['Engineers needed', x => x.eng],
+                ...[...new Set(Ls.flatMap(L => Object.keys(ev[L].mres || {})))].map(r => [r + ' per tick', x => (x.mres || {})[r]])];
+            rows.forEach(([lab, get]) => { if (Ls.filter(L => get(ev[L]) != null && get(ev[L]) !== 0).length < 2) return;
+                const m = ffFitLevel(Ls.map(L => ({ L, V: get(ev[L]) }))); if (!m || m.err > 0.02) { if (m) loose.push(`${lab} ${(100 * m.err).toFixed(1)}% off`); return; }
+                const sm = se[strip(lab)];
+                if (!sm) bad.push(lab + ' not shared');
+                else if (ffFormulaText(sm) !== ffFormulaText(m)) bad.push(`${lab} differs (yours: ${ffFormulaText(m).replace(/\bk\b/g, 'L')})`); });
+        }
+        return { group: bad.length ? 'incorrect' : loose.length ? 'assumed' : 'known', why: [...bad, ...loose] };
+    }
     // Facility checklist (since v4.2.65): every facility from your Facilities scans and the Finder, with what's been captured for it.
     // Costs: 4+ upgrade readings; each effect column: a fit from 2+ levels at one work %; ★: shared with every player.
     function ffChecklistHtml(fac, shared) {
@@ -9436,8 +9484,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             <td style="white-space:nowrap">${escapeHtml(r[0])}</td><td><code>${escapeHtml(r[1])}</code>${r[2] ? ` <span style="color:var(--muted); font-size:10px">${escapeHtml(r[2])}</span>` : ''}</td></tr>`).join('');
         // Effects shared with the formula (since v4.2.50): value at level L
         const effTxt = m => ffFormulaText(m).replace(/\(k−1\)|\bk\b/g, 'L');
-        const sharedBlocks = Object.keys(shared).sort().map(n => block(n, [...Object.entries(shared[n].fits || {}).map(([r, m]) => [r, ffFormulaText(m)]),
-            ...Object.entries(shared[n].effects || {}).map(([r, m]) => [r, effTxt(m), 'at level L'])], true)).join('');
+        const groups = { known: [], assumed: [], incorrect: [] };
+        Object.keys(shared).sort().forEach(n => { const st = ffStatus(n, shared[n]); groups[st.group].push([n, st.why]); });
+        const sharedBlock = ([n, why]) => block(n, [...Object.entries(shared[n].fits || {}).map(([r, m]) => [r, ffFormulaText(m)]),
+            ...Object.entries(shared[n].effects || {}).map(([r, m]) => [r, effTxt(m), 'at level L']),
+            ...(why.length ? [['Check', '', why.join(' · ')]] : [])], true);
+        const GROUP_INFO = { known: ['Known', 'every shared formula matches your readings'], assumed: ['Assumed', 'shared, but not yet checked well: few readings, a loose fit, or no readings on this computer'],
+            incorrect: ['Incorrect', 'your readings give a different formula, or a row you found isn\'t shared: share again'] };
+        const sharedBlocks = ['incorrect', 'assumed', 'known'].filter(g => groups[g].length).map(g => `<tr><td colspan="3" style="padding-top:8px"><b>${GROUP_INFO[g][0]} (${groups[g].length})</b> <span style="color:var(--muted); font-size:10px">${GROUP_INFO[g][1]}</span></td></tr>${groups[g].map(sharedBlock).join('')}`).join('');
         return `<details class="sa-dd" open><summary><span class="sa-dd-name">Known formulas (${builtin.length + Object.keys(shared).length})</span></summary>
             <table class="sa-table"><thead><tr><th>Formula</th><th>Resource</th><th>Cost of level k (or value)</th></tr></thead><tbody>${builtin.map(([n, , rows]) => block(n, rows)).join('')}${sharedBlocks}</tbody></table>
             <div style="font-size:10px; color:var(--muted)">★ = found with the Formula Finder and shared by Sharky with every player (cost of level k; effects at level L).</div></details>
@@ -9519,7 +9573,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 [[unit, 'effect'], ['Maintenance per tick', 'maint'], ...(Ls.some(L => ev[L].eng) ? [['Engineers needed', 'eng']] : []), ...(Ls.some(L => ev[L].maintE) ? [['Energy per tick', 'maintE']] : []),
                     ...[...new Set(Ls.flatMap(L => Object.keys(ev[L].mres || {})))].map(r => [r + ' per tick', 'mres:' + r])].forEach(([lab, k]) => {
                     const m = ffFitLevel(Ls.map(L => ({ L, V: k.startsWith('mres:') ? (ev[L].mres || {})[k.slice(5)] : ev[L][k] })));
-                    if (m && m.err <= 0.02) effects[lab] = { kind: m.kind, off: 0, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err };
+                    if (m && m.err <= 0.02) effects[lab] = { step: m.step || 0, kind: m.kind, off: 0, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err };
                     else effNote.push(`${lab}: not shared (${m ? (100 * m.err).toFixed(1) + '% off, needs 2% or less' : 'needs readings at 2+ levels'})`); }); }
             else effNote.push('Effects: none saved (open the upgrade popup at 2+ amounts to read them)');
             const efT = m => ffFormulaText(m).replace(/\(k−1\)|\bk\b/g, 'L');
