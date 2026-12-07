@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.72
+// @version      4.2.73
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.72';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.73';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -2570,8 +2570,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 if (!k) k = unl.length >= 2 ? (i === 0 ? 'energy' : 'credits') : 'credits';
                 if (maint[k] == null) maint[k] = n.value; else maint[k === 'energy' ? 'credits' : 'energy'] = n.value;
             });
-            const mText = [maint.energy != null ? fmt(maint.energy) + ' energy' : '', maint.credits != null ? fmt(maint.credits) + ' credits' : '',
-                ...Object.entries(maint.other).map(([k, v]) => fmt(v) + ' ' + k)].filter(Boolean).join(' · ');
+            const mText = [maint.energy != null ? ffExact(maint.energy) + ' energy' : '', maint.credits != null ? ffExact(maint.credits) + ' credits' : '',
+                ...Object.entries(maint.other).map(([k, v]) => ffExact(v) + ' ' + k)].filter(Boolean).join(' · ');
             items.push({
                 kind: 'facility', name: nvName(card, nameLine), section: '', value: parseGameNumber(lv), valueDisplay: lv, view: 'new',
                 output: effects.map(e => e.text).join(' · '), effects, engineers: req ? req.value : null, slider,
@@ -3750,8 +3750,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 let diffCell = '';
                 if (showDiff) {
                     if (d == null) diffCell = '<td class="sa-num" style="color:var(--dim)">—</td>';
-                    else if (d > 0) diffCell = `<td class="sa-num sa-diff-pos">+${fmt(d)}</td>`;
-                    else            diffCell = `<td class="sa-num sa-diff-neg">${fmt(d)}</td>`;
+                    else if (d > 0) diffCell = `<td class="sa-num sa-diff-pos">+${ffExact(d)}</td>`;
+                    else            diffCell = `<td class="sa-num sa-diff-neg">${ffExact(d)}</td>`;
                 }
                 const off = i.kind !== 'area' && i.slider === 0;
                 const old = i.kind !== 'area' && i.view !== 'new';
@@ -3759,8 +3759,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                     <td>${escapeHtml(i.name)}${old ? ' <span style="color:var(--dim); font-size:9px">old</span>' : ''}</td>
                     <td class="sa-num">${escapeHtml(i.valueDisplay || '')}</td>
                     <td class="sa-num" style="color:var(--soft); font-size:10px">${escapeHtml(i.output || '')}</td>
-                    <td class="sa-num" style="font-size:10px">${i.engineers != null ? escapeHtml(fmt(i.engineers)) : ''}</td>
-                    <td class="sa-num" style="font-size:10px">${i.kind === 'area' ? (i.freeSpace != null ? 'room for ' + escapeHtml(fmt(i.freeSpace)) : '<span style="color:var(--dim)" title="Hover the area in the game to read its free space">hover</span>') : escapeHtml(i.maintenance || '')}</td>
+                    <td class="sa-num" style="font-size:10px">${i.engineers != null ? escapeHtml(ffExact(i.engineers)) : ''}</td>
+                    <td class="sa-num" style="font-size:10px">${i.kind === 'area' ? (i.freeSpace != null ? 'room for ' + escapeHtml(ffExact(i.freeSpace)) : '<span style="color:var(--dim)" title="Hover the area in the game to read its free space">hover</span>') : escapeHtml(i.maintenance || '')}</td>
                     <td class="sa-num" style="font-size:10px">${i.kind === 'area' || i.slider == null ? '' : (off ? '<b>0% (off)</b>' : i.slider + '%')}</td>
                     ${diffCell}
                 </tr>`;
@@ -3779,7 +3779,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             </table>
             ${surplus && surplus.order ? `<div class="sa-label" style="margin:8px 0 3px">Planet surplus (per tick)</div>
                 <div style="display:flex; flex-wrap:wrap; gap:4px 12px; font-size:11px">${surplus.order.map(k => { const v = surplus.values[k];
-                    return `<span>${escapeHtml(k)} <b style="color:${v < 0 ? 'var(--neg, #e66)' : 'inherit'}">${escapeHtml(fmt(v))}</b></span>`; }).join('')}</div>` : ''}
+                    return `<span>${escapeHtml(k)} <b style="color:${v < 0 ? 'var(--neg, #e66)' : 'inherit'}">${escapeHtml(ffExact(v))}</b></span>`; }).join('')}</div>` : ''}
         `;
     }
 
@@ -9515,7 +9515,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (view) view.querySelectorAll('details.sa-dd').forEach(d => { const k = key(d); if (k in ffOpen) d.open = ffOpen[k];
             d.addEventListener('toggle', () => { if (k) ffOpen[k] = d.open; }); });
     }
+    // Facility numbers everywhere (since v4.2.73): up to 3 decimals of the unit, like the game
     function ffExact(v) {
+        if (v == null || !isFinite(v)) return fmt(v);
         if (Math.abs(v) < 1e6) return Number.isInteger(v) ? v.toLocaleString('en-US') : String(+v.toFixed(3));
         const t = fmt(v), u = t.match(/[A-Za-z]+$/), e = Math.floor(Math.log10(Math.abs(v)) / 3) * 3;
         return u ? `${+(v / Math.pow(10, e)).toFixed(3)} ${u[0]}` : t;
