@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.4.0
+// @version      4.4.1
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.4.0';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.4.1';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9209,7 +9209,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // numbers that still match (within the game's display rounding), and a point that doesn't fit the rest is set aside
     // Fit cache (since v4.2.68): fitting is slow (the Formula Finder view took ~6 s per redraw), and the same readings always give the
     // same formula, so each result is kept by its readings, in memory and saved (newest 400), and only new readings are fitted again
-    const FF_FIT_VER = 1;
+    const FF_FIT_VER = 2;   // raised when fitting changes, so saved fits are worked out again
     let ffCache = null, ffCacheDirty = false;
     function ffCached(kind, pts, fn) {
         if (!ffCache) { const c = GM_getValue('sa-ff-fitcache', null); ffCache = c && c.v === FF_FIT_VER ? c.m : {}; }
@@ -9287,8 +9287,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const det = a11 * a22 - a12 * a12; if (!det) return null;
             return [(b1 * a22 - b2 * a12) / det, (a11 * b2 - a12 * b1) / det];
         };
-        let best = null;
-        const consider = (m) => { if (m && isFinite(m.err) && (!best || m.err < best.err - 1e-12)) best = m; };
+        let best = null; const byOff = {};
+        // The best shape for each way of counting (k or k−1) is kept and refined too (since v4.4.1: Giga Factory tritium is
+        // 10 K + 1000 · (k−1)^1.15, which the coarse search ranked below a k-counted shape and never refined)
+        const consider = (m) => { if (!m || !isFinite(m.err)) return; if (!best || m.err < best.err - 1e-12) best = m;
+            const key = m.kind + m.off; if (!byOff[key] || m.err < byOff[key].err - 1e-12) byOff[key] = m; };
         for (const off of [0, 1]) {   // k = level reached (off 0) or the level before it (off 1)
             const lo = q => q.S + 1 - off, hi = q => q.E - off;
             const cnt = pts.map(q => q.E - q.S);
@@ -9303,7 +9306,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             for (let r = 1.01; r <= 3.0001; r += 0.01) tryR(r);
         }
         // Refine around the best shape: exponents to 0.01, ratios to 0.001
-        if (best) { const b0 = Object.assign({}, best), off = b0.off, lo = q => q.S + 1 - off, hi = q => q.E - off, cnt = pts.map(q => q.E - q.S);
+        for (const b0c of Object.values(byOff).map(m => Object.assign({}, m))) { const b0 = b0c, off = b0.off, lo = q => q.S + 1 - off, hi = q => q.E - off, cnt = pts.map(q => q.E - q.S);
             if (b0.kind === 'pow') for (let p = b0.p - 0.1; p <= b0.p + 0.1001; p += 0.01) { const pp = Math.round(p * 100) / 100; if (pp <= 0) continue;
                 const sp = pts.map(q => sumPowQuick(lo(q), hi(q), pp));
                 const one = ls([sp]); if (one) consider({ kind: 'pow', off, p: pp, a: 0, b: one[0], err: err(pts.map((q, i) => one[0] * sp[i])) });
