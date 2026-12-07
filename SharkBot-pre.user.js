@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.57
+// @version      4.2.59
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.57';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.59';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9144,7 +9144,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             for (let n; (n = w2.nextNode());) { const t = n.nodeValue.replace(/\s+/g, ' ').trim(); if (t) ct.push(t); }
             const after = ct.slice(ct.indexOf(m[0]) + 1);
             const e = after.find(t => /^[+−-]?\s*[\d.,]+/.test(t));
-            const mi = after.findIndex(t => /maintenance/i.test(t)), mt = mi >= 0 ? after[mi + 1] : null;
+            const mi = after.findIndex(t => /maintenance/i.test(t));
+            // Numbers under maintenance with no name: credits (💳) or energy (⚡), told apart by the icon next to them, as on the Facilities
+            // page (since v4.2.59). Two with no icon found: energy first, then credits; one: credits.
+            const unl = [];
+            if (mi >= 0) for (const t of after.slice(mi + 1, mi + 8)) { if (/engineers?\s*$/i.test(t)) break; if (/^[\d][\d.,]*\s*(?:K|M|B|T|Qa|Qi|Sx|Sp|Oc|[A-Za-z]*illion)?$/.test(t)) unl.push(t); }
+            let mt = null, met = null;
+            unl.forEach((t, i) => { const k = nvIconKind(col, t) || (unl.length >= 2 ? (i === 0 ? 'energy' : 'credits') : 'credits');
+                if (k === 'energy' && met == null) met = t; else if (mt == null) mt = t; else if (met == null) met = t; });
             // Word units ("89.442 Quadrillion") are read too since v4.2.53
             const num = t => { const q = String(t || '').replace('−', '-').match(/^([+-]?)\s*([\d][\d.,]*)\s*(K|M|B|T|Qa|Qi|Sx|Sp|Oc|[A-Za-z]*illion)?(?=\s|%|$|\/)/); return q ? (q[1] === '-' ? -1 : 1) * (parseGameNumber(q[2] + (q[3] ? ' ' + q[3] : '')) ?? 0) : null; };
             const ev = e != null ? num(e) : null;
@@ -9153,7 +9160,12 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const pct = sl ? Math.round(100 * (Number(sl.value) - Number(sl.min || 0)) / ((Number(sl.max || 100) - Number(sl.min || 0)) || 1)) : null;
             // Engineers needed at that level (since v4.2.57): the "4,200 Engineers" line under maintenance
             const et = mi >= 0 ? after.slice(mi + 1).find(t => /engineers?\s*$/i.test(t)) : null;
-            eff[L] = { pct, effect: ev, unit: e ? e.replace(/^[+−-]?\s*[\d.,]+\s*(K|M|B|T)?\s*/, '').trim() || 'effect' : null, maint: mt != null ? num(mt) : null, eng: et ? num(et) : (mi >= 0 && L === 0 ? 0 : null) };
+            // Resources used per tick (since v4.2.58): "1 Coal", "79279 Tritium" under maintenance, up to the engineers line
+            const mres = {};
+            if (mi >= 0) for (const t of after.slice(mi + 2, mi + 8)) { if (/engineers?\s*$/i.test(t)) break;
+                const q = t.match(/^([\d][\d.,]*\s*(?:K|M|B|T|Qa|Qi|Sx|Sp|Oc|[A-Za-z]*illion)?)\s+([A-Z][A-Za-z ]{1,20})$/);
+                if (q && !/illion$/.test(q[2])) { const v = num(q[1]); if (v != null) mres[q[2].trim()] = v; } }
+            eff[L] = { pct, effect: ev, unit: e ? e.replace(/^[+−-]?\s*[\d.,]+\s*(K|M|B|T)?\s*/, '').trim() || 'effect' : null, maint: mt != null ? num(mt) : null, maintE: met != null ? num(met) : null, eng: et ? num(et) : (mi >= 0 && L === 0 ? 0 : null), mres };
         });
         return Object.keys(costs).length ? { name, from, to, costs, eff } : null;
     }
@@ -9381,6 +9393,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                     return `<table class="sa-table" style="margin-top:4px"><thead><tr><th>Effect${pk.pct != null ? ` at ${pk.pct}% work` : ''}</th><th>At level L</th><th class="sa-num">Fit</th></tr></thead><tbody>
                         <tr><td>${escapeHtml(unit)}</td><td><code>${escapeHtml(txt(fe))}</code></td><td class="sa-num">${fit(fe)}</td></tr>
                         <tr><td>Maintenance per tick</td><td><code>${escapeHtml(txt(fm))}</code></td><td class="sa-num">${fit(fm)}</td></tr>
+                        ${Ls.some(L => ev[L].maintE) ? (() => { const m = ffFitLevel(Ls.map(L => ({ L, V: ev[L].maintE }))); return `<tr><td>Energy per tick</td><td><code>${escapeHtml(txt(m))}</code></td><td class="sa-num">${fit(m)}</td></tr>`; })() : ''}
+                        ${[...new Set(Ls.flatMap(L => Object.keys(ev[L].mres || {})))].map(r => { const m = ffFitLevel(Ls.map(L => ({ L, V: (ev[L].mres || {})[r] })));
+                            return `<tr><td>${escapeHtml(r)} per tick</td><td><code>${escapeHtml(txt(m))}</code></td><td class="sa-num">${fit(m)}</td></tr>`; }).join('')}
                         ${Ls.some(L => ev[L].eng) ? `<tr><td>Engineers needed</td><td><code>${escapeHtml(txt(fg))}</code></td><td class="sa-num">${fit(fg)}</td></tr>` : ''}</tbody></table>
                         <div style="font-size:10px; color:var(--muted)">${pk.other ? `${pk.other} reading(s) at another work % left out. ` : ''}Levels seen: ${Ls.map(L => `${L}: ${escapeHtml(String(ev[L].effect ?? '—'))}${ev[L].maint != null ? ' / ' + escapeHtml(fmt(ev[L].maint)) : ''}${ev[L].eng ? ' / ' + escapeHtml(fmt(ev[L].eng)) + ' eng' : ''}`).join(' · ')}</div>`; })()}
                 <button class="sa-btn sa-ff-clear" data-n="${escapeHtml(nm)}" style="margin-top:4px">Clear ${escapeHtml(nm)}</button>
@@ -9402,7 +9417,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             // Effect and maintenance at level L go with it when they fit within 2% (since v4.2.50)
             const ev = ffLoad()['__eff:' + b.dataset.n] || {}, pk = ffEffPick(ev), Ls = pk.Ls, effects = {}, effNote = [];   // why an effect isn't shared (since v4.2.52)
             if (Ls.length) { const unit = ((ev[Ls.find(L => ev[L].unit)] || {}).unit || 'Effect') + (pk.pct != null ? ` (${pk.pct}% work)` : '');
-                [[unit, 'effect'], ['Maintenance per tick', 'maint'], ...(Ls.some(L => ev[L].eng) ? [['Engineers needed', 'eng']] : [])].forEach(([lab, k]) => { const m = ffFitLevel(Ls.map(L => ({ L, V: ev[L][k] })));
+                [[unit, 'effect'], ['Maintenance per tick', 'maint'], ...(Ls.some(L => ev[L].eng) ? [['Engineers needed', 'eng']] : []), ...(Ls.some(L => ev[L].maintE) ? [['Energy per tick', 'maintE']] : []),
+                    ...[...new Set(Ls.flatMap(L => Object.keys(ev[L].mres || {})))].map(r => [r + ' per tick', 'mres:' + r])].forEach(([lab, k]) => {
+                    const m = ffFitLevel(Ls.map(L => ({ L, V: k.startsWith('mres:') ? (ev[L].mres || {})[k.slice(5)] : ev[L][k] })));
                     if (m && m.err <= 0.02) effects[lab] = { kind: m.kind, off: 0, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err };
                     else effNote.push(`${lab}: not shared (${m ? (100 * m.err).toFixed(1) + '% off, needs 2% or less' : 'needs readings at 2+ levels'})`); }); }
             else effNote.push('Effects: none saved (open the upgrade popup at 2+ amounts to read them)');
