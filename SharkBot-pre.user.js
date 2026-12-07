@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.4.3
+// @version      4.5.0
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.4.3';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.5.0';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9147,7 +9147,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             // What's shown wins unless the title says the same, more exactly (since v4.2.51: a title could hold a rounded number,
             // e.g. 40 Sextillion for a shown 40.501 Sextillion)
             const shown = parseGameNumber(m[1] + (m[2] ? ' ' + m[2] : '')), tv = titled ? parseGameNumber(titled) : null;
-            const v = tv != null && shown != null && Math.abs(tv - shown) <= Math.abs(shown) * 0.01 ? tv : shown ?? tv;
+            const v = tv != null && shown != null && Math.abs(tv - shown) <= Math.abs(shown) * 0.001 ? tv : shown ?? tv;
             if (v != null) costs[res.replace(/\b\w/g, c => c.toUpperCase())] = v;
         }
         // Effects (since v4.2.46): what each level card shows (e.g. "+2 ⚡/Tick", "+5% EU Capacity") and its maintenance per tick
@@ -9209,7 +9209,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // numbers that still match (within the game's display rounding), and a point that doesn't fit the rest is set aside
     // Fit cache (since v4.2.68): fitting is slow (the Formula Finder view took ~6 s per redraw), and the same readings always give the
     // same formula, so each result is kept by its readings, in memory and saved (newest 400), and only new readings are fitted again
-    const FF_FIT_VER = 3;   // raised when fitting changes, so saved fits are worked out again
+    const FF_FIT_VER = 5;   // raised when fitting changes, so saved fits are worked out again
     let ffCache = null, ffCacheDirty = false;
     function ffCached(kind, pts, fn) {
         if (!ffCache) { const c = GM_getValue('sa-ff-fitcache', null); ffCache = c && c.v === FF_FIT_VER ? c.m : {}; }
@@ -9251,27 +9251,43 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const ok = cands.map(c => Object.assign(c, { err: errOf(c) })).filter(c => c.err <= tol).sort((x, y) => x.simple - y.simple || x.err - y.err);
         const best = ok[0] || Object.assign(m, { err: errOf(m) });
         best.outliers = out;
-        if (best.err <= 0.005) return best;
+        if (best.err <= 0.005 && !(best.outliers || []).length) return best;
         // Costs in steps (since v4.4.2): Gold Mines' credits are 3.5625 B × round(1.29^(k−1)) per level. Tried when nothing plain fits:
         // step × round(r^(k−off)) or step × round(k^p), the step fitted to every reading
         let sb = null;
         const tryStep = (base) => { const S1 = all.map(q => ffEval(Object.assign({}, base, { step: 1 }), q.S, q.E)); let a = 0, b = 0;
             all.forEach((q, i) => { if (!q.T) return; const w = 1 / q.T; a += S1[i] * S1[i] * w * w; b += S1[i] * q.T * w * w; }); if (!a) return;
+            // Readings shown with 3 decimals of their unit: a step is judged by how many readings it hits within that, then by fewer digits
+            const tolOf = T => T >= 1e6 ? 0.0005 * Math.pow(10, 3 * Math.floor(Math.log10(T) / 3)) + 0.5 : 0.5;
             for (const sg of [3, 4, 5, 6]) { const st = Number((b / a).toPrecision(sg)), c = Object.assign({}, base, { step: st });
-                const e = Math.max(...all.map(q => q.T === 0 ? 0 : Math.abs(ffEval(c, q.S, q.E) - q.T) / q.T));
-                if (!sb || e < sb.err - 1e-9) sb = Object.assign(c, { err: e }); if (e <= 0.0002) break; } };
+                const ev = all.map(q => ffEval(c, q.S, q.E)), e = Math.max(...all.map((q, i) => q.T === 0 ? 0 : Math.abs(ev[i] - q.T) / q.T));
+                const hits = all.filter((q, i) => Math.abs(ev[i] - q.T) <= tolOf(q.T) + 1e-6).length;
+                if (!sb || hits > sb.hits || (hits === sb.hits && e < sb.err - 1e-6)) sb = Object.assign(c, { err: e, hits }); } };   // every precision is tried and the closest kept (since v4.4.4: 3.5625 B is exact where 3.563 B is 0.014% off)
         for (const off of [0, 1]) { for (let r = 1.01; r <= 2.0001; r += 0.01) tryStep({ kind: 'exp', off, a: 1, r: Math.round(r * 100) / 100 });
             for (let p = 0.5; p <= 3.0001; p += 0.05) tryStep({ kind: 'pow', off, a: 0, b: 1, p: Math.round(p * 100) / 100 }); }
+        // Costs rounded down (since v4.5.0): floor(b · (k−off)^p). Small levels cost 0 until b · (k−off)^p reaches 1, which is why
+        // Compost Factory gold only starts at level 11. b is fitted on the smooth sum, then tried at 1 to 3 digits.
+        const tolOf2 = T => T >= 1e6 ? 0.0005 * Math.pow(10, 3 * Math.floor(Math.log10(T) / 3)) + 0.5 : 0.5;
+        for (const off of [0, 1]) for (let p = 0.5; p <= 4.0001; p += 0.01) { const pp = Math.round(p * 100) / 100;
+            const S1 = all.map(q => ffEval({ kind: 'pow', off, a: 0, b: 1, p: pp }, q.S, q.E)); let a = 0, b = 0;
+            // b from the biggest reading: rounding down hardly matters there (a weighted fit leans on the small readings, which it does)
+            const ti = all.reduce((x, q, i) => q.T > (all[x] || {}).T ? i : x, 0); if (!all[ti] || !all[ti].T || !S1[ti]) continue; a = 1; b = all[ti].T / S1[ti];
+            for (const sg of [1, 2, 3]) { const c = { kind: 'pow', off, a: 0, b: Number((b / a).toPrecision(sg)), p: pp, floor: 1 };
+                const ev = all.map(q => ffEval(c, q.S, q.E)), e = Math.max(...all.map((q, i) => q.T === 0 ? (ev[i] ? 1 : 0) : Math.abs(ev[i] - q.T) / q.T));
+                const hits = all.filter((q, i) => Math.abs(ev[i] - q.T) <= tolOf2(q.T) + 1e-6).length;
+                if (!sb || hits > (sb.hits || 0) || (hits === (sb.hits || 0) && e < sb.err - 1e-6)) sb = Object.assign(c, { err: e, hits }); } }
         if (sb && sb.err < best.err / 2) { sb.outliers = []; return sb; }
         return best;
     }
     // The game rounds each level's cost to a whole number (since v4.2.44): short ranges add the rounded levels one by one;
     // long ones use the smooth sum, where rounding no longer matters
     function ffLevel(m, k) { if (m.start && k <= m.start) return 0; const j = k - m.off, v = m.kind === 'pow' ? m.a + m.b * Math.pow(j, m.p) : m.a * Math.pow(m.r, j);
+        if (m.floor) return Math.floor(v + 1e-9);   // floor(…) since v4.5.0 (Compost Factory gold: floor(0.001 · (k−1)^3))
         return m.step ? m.step * Math.round(v) : v; }   // step × round(…) since v4.4.2 (Gold Mines credits)
     function ffEval(m, S, E) {
         if (E - S <= 5000) { let t = 0; for (let k = S + 1; k <= E; k++) t += Math.round(ffLevel(m, k)); return t; }
         if (m.start) { S = Math.max(S, m.start); if (E <= S) return 0; }
+        if (m.floor && E - S > 5000) { const plain = Object.assign({}, m, { floor: 0 }); return ffEval(plain, S, E) - (E - S) / 2; }
         if (m.step && E - S > 5000) { const plain = Object.assign({}, m, { step: 0 }); return m.step * ffEval(plain, S, E); }   // long ranges: rounding no longer matters
         const lo = S + 1 - m.off, hi = E - m.off;
         if (m.kind === 'pow') return m.a * (E - S) + m.b * sumPowQuick(lo, hi, m.p);
@@ -9400,8 +9416,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (!m) return '—';
         // Big numbers in the game's units (800 M, 1.2 T) since v4.2.40
         // Up to 3 decimals of the unit (3.563 B, not 3.56 B) since v4.4.3
-        const n = v => Math.abs(v) >= 1e4 ? ffExact(Number(v.toPrecision(5))) : String(Number(v.toPrecision(5)));
+        const n = v => { v = Number(v.toPrecision(5)); if (Math.abs(v) < 1e4) return String(v);
+            const e = Math.floor(Math.log10(Math.abs(v)) / 3) * 3, u = (ffExact(v).match(/[A-Za-z]+$/) || [''])[0];
+            return u ? `${+(v / Math.pow(10, e)).toFixed(4)} ${u}` : ffExact(v); };   // up to 4 decimals for formula numbers (3.5625 B)
         if (m.kind === 'pow' && !m.a && !m.b) return '0';
+        if (m.floor) return `floor(${ffFormulaText(Object.assign({}, m, { floor: 0 }))})`;
         if (m.step) return `${n(m.step)} × round(${ffFormulaText(Object.assign({}, m, { step: 0 }))})`;
         const k = m.off ? `(k−${m.off})` : 'k', from = m.start ? `, from level ${!m.a && m.kind === 'pow' ? m.off + 1 : m.start + 1}` : '';
         if (m.kind === 'pow') return `${m.a ? n(m.a) + ' + ' : ''}${m.b === 1 && !m.a ? '' : n(m.b) + ' · '}${k}^${m.p}${from}`;
@@ -9546,7 +9565,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // What ★ Share sends for one facility (since v4.4.0, shared by the one-facility and the Share all buttons)
     function ffShareBuild(nm) {
             const list = ffLoad()[nm] || [], res = Array.from(new Set(list.flatMap(x => Object.keys(x.costs)))), fits = {};
-            res.forEach(r => { const m = ffFitRound(list.map(x => ({ S: x.from, E: x.to, T: x.costs[r] || 0 }))); if (m) fits[r] = { step: m.step || 0, kind: m.kind, off: m.off, start: m.start || 0, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err }; });
+            res.forEach(r => { const m = ffFitRound(list.map(x => ({ S: x.from, E: x.to, T: x.costs[r] || 0 }))); if (m) fits[r] = { floor: m.floor ? 1 : 0, step: m.step || 0, kind: m.kind, off: m.off, start: m.start || 0, p: m.p, a: m.a, b: m.b, r: m.r, err: m.err }; });
             // Effect and maintenance at level L go with it when they fit within 2% (since v4.2.50)
             const ev = ffLoad()['__eff:' + nm] || {}, pk = ffEffPick(ev), Ls = pk.Ls, effects = {}, effNote = [];   // why an effect isn't shared (since v4.2.52)
             if (Ls.length) { const unit = ((ev[Ls.find(L => ev[L].unit)] || {}).unit || 'Effect') + (pk.pct != null ? ` (${pk.pct}% work)` : '');
