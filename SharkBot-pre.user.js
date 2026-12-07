@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.73
+// @version      4.2.74
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.73';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.74';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9463,12 +9463,13 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const star = Object.keys(shared).some(k => low(k) === low(n));
             const c = (ok, txt) => `<td style="text-align:center; color:${ok ? 'var(--good, #3c3)' : 'var(--muted)'}">${ok ? '✓' : '·'}${txt ? ` <span style="font-size:10px">${txt}</span>` : ''}</td>`;
             const done = costs >= 4 && has(x => x.effect) && star;
-            return { done, html: `<tr><td>${escapeHtml(n)}</td>${c(costs >= 4, costs ? costs : '')}${c(has(x => x.effect))}${c(has(x => x.maint) || has(x => x.maintE))}${c(res.length && res.every(r => has(x => (x.mres || {})[r])), res.join(', '))}${c(has(x => x.eng))}${c(star)}</tr>` };
+            return { done, name: n, html: `<tr><td>${escapeHtml(n)}</td>${c(costs >= 4, costs ? costs : '')}${c(has(x => x.effect))}${c(has(x => x.maint) || has(x => x.maintE))}${c(res.length && res.every(r => has(x => (x.mres || {})[r])), res.join(', '))}${c(has(x => x.eng))}${c(star)}</tr>` };
         });
-        const n = rows.filter(r => r.done).length;
+        const n = rows.filter(r => r.done).length, open = rows.filter(r => !r.done);   // done facilities are hidden (since v4.2.74)
         return `<details class="sa-dd" open><summary><span class="sa-dd-name">Facility checklist (${n} of ${rows.length} done)</span></summary>
-            ${rows.length ? `<div style="overflow-x:auto"><table class="sa-table"><thead><tr><th>Facility</th><th title="4 or more upgrade readings">Costs</th><th>Effect</th><th title="Credits or energy per tick">Maint.</th><th title="Resources used per tick">Resources</th><th>Engineers</th><th title="Shared with every player">★</th></tr></thead><tbody>${rows.map(r => r.html).join('')}</tbody></table></div>`
-              : '<div class="sa-empty">Scan the Facilities page on each planet to list every facility.</div>'}
+            ${open.length ? `<div style="overflow-x:auto"><table class="sa-table"><thead><tr><th>Facility</th><th title="4 or more upgrade readings">Costs</th><th>Effect</th><th title="Credits or energy per tick">Maint.</th><th title="Resources used per tick">Resources</th><th>Engineers</th><th title="Shared with every player">★</th></tr></thead><tbody>${open.map(r => r.html).join('')}</tbody></table></div>`
+              : rows.length ? '<div class="sa-empty">Every facility is done.</div>' : '<div class="sa-empty">Scan the Facilities page on each planet to list every facility.</div>'}
+            ${n ? `<div style="font-size:10px; color:var(--muted)">Done and hidden (${n}): ${escapeHtml(rows.filter(r => r.done).map(r => r.name).join(', '))}</div>` : ''}
             <div style="font-size:10px; color:var(--muted)">For each: open its upgrade window with the work slider at 100%, set Upgrade amount to 1, 2, 3, 5, 10, 100 and 1000 (a second each), then ★ Share. A column stays · until 2+ levels are read (costs: 4 readings). Facilities with no resources or engineers show · there too.</div></details>`;
     }
     function ffHubHtml() {
