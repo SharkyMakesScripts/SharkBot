@@ -2,7 +2,7 @@
 
 A free helper panel for the browser game [Space Alpha](https://spacealpha.net/). SharkBot reads the game pages you open, saves them in your browser, and turns them into numbers you can plan with: calculators, an empire overview, income tools and net worth statements. It only reads and calculates; it never clicks or plays for you.
 
-**Version 4.2.14** · made by Sharky · not affiliated with Space Alpha's developers · [Privacy policy](PRIVACY.md)
+**Version 4.2.56** · made by Sharky · not affiliated with Space Alpha's developers · [Privacy policy](PRIVACY.md)
 
 ## Install
 
@@ -49,11 +49,13 @@ New accounts work too: anything you don't have yet (research, facilities, Barrac
 
 **Calculators** (about 20)
 - **Income:** Credit Gen, Resource Gen, Unit Value (training and selling slaves and professors), TRAPs, Invest Create.
-- **Costs:** Area Size, Turn Gen, Barracks, Money Printer, Research, Training, Energy, Turn Storage, Factory, Productivity.
+- **Costs:** Area Size, Turn Gen, Barracks, Money Printer, Research, Training, Energy, Turn Storage, Factory.
+- **Productivity:** how your productivity is made (worker penalty × sick part × √(happiness ÷ 100)) next to the game's number, with what-ifs you can feed into Credit Gen and Resource Gen. Also sickness per tick.
 - **Best Spend:** splits your capital between Areas, the Tick Generator and income research wherever it adds the most credits a day, with payback, and compares it with the Income Facility.
-- **Value Optimizer:** the best use of every turn across all your planets (printing, resources, selling units), including saving turns for print days.
+- **Value Optimizer:** the best use of every turn across all your planets (printing, resources, selling units), including saving turns for print days. With **Use a card**, it names the one card to have active (only one can be) and what it adds a day.
+- **Formula Finder:** open a facility's upgrade popup at a few amounts and SharkBot works out its cost formulas, and its effect and maintenance per level. **Known formulas** lists every formula found so far and what's still unknown.
 - **Attack** and **Assassination** simulators.
-- Every result shows its formula with your own numbers, where each input came from, and how old the data is. Hover **ⓘ** on any input for help. Your best Hero card is used automatically.
+- Every result shows its formula with your own numbers, where each input came from, and how old the data is. Hover **ⓘ** on any input for help. Your best Hero card is used automatically. Search your cards by type or effect.
 
 **Passive income**
 Free, no-effort income you can switch on: empty training slots with no professors, mines or the Blast Furnace below 100%, Food Factories switched off. Ranked by credits per day.
@@ -91,4 +93,4 @@ If SharkBot ever freezes the page, switch it off (in `chrome://extensions` or Ta
 
 ## Version numbers
 
-**public release . feature . fix**: 4.2.14 is the fourth public release, with two feature updates and fourteen fixes since.
+**public release . feature . fix**: 4.2.56 is the fourth public release, with two feature updates and fifty-six fixes since.
