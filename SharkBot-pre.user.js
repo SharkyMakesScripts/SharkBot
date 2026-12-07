@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.59
+// @version      4.2.60
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.59';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.60';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9278,7 +9278,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (pts.length < 2) return null;
         // The game shows effects rounded (whole numbers when small, "4.319 B" when big): a reading matches when the formula rounds to
         // what was shown, and only the rest counts as error (since v4.2.55)
-        const shownTol = V => { const a = Math.abs(V); return a >= 1000 ? a * 0.0005 : Number.isInteger(V) ? 0.5 : 0.005; };
+        const shownTol = V => { const a = Math.abs(V); return a >= 1000 ? a * 0.0005 : Number.isInteger(V) ? 1 : 0.005; };   // whole numbers: rounded up or down (since v4.2.60, e.g. Coal per tick)
         const err = f => Math.max(...pts.map(q => { const d = Math.max(0, Math.abs(f(q.L) - q.V) - shownTol(q.V)); return q.V === 0 ? (d > 0 ? 1 : 0) : d / Math.abs(q.V); }));
         const ls = (cols) => { const w = pts.map(q => q.V ? 1 / q.V : 1);
             if (cols.length === 1) { let a = 0, b = 0; pts.forEach((q, i) => { const x = cols[0](q.L) * w[i]; a += x * x; b += x * q.V * w[i]; }); return a ? [b / a] : null; }
@@ -9397,7 +9397,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                         ${[...new Set(Ls.flatMap(L => Object.keys(ev[L].mres || {})))].map(r => { const m = ffFitLevel(Ls.map(L => ({ L, V: (ev[L].mres || {})[r] })));
                             return `<tr><td>${escapeHtml(r)} per tick</td><td><code>${escapeHtml(txt(m))}</code></td><td class="sa-num">${fit(m)}</td></tr>`; }).join('')}
                         ${Ls.some(L => ev[L].eng) ? `<tr><td>Engineers needed</td><td><code>${escapeHtml(txt(fg))}</code></td><td class="sa-num">${fit(fg)}</td></tr>` : ''}</tbody></table>
-                        <div style="font-size:10px; color:var(--muted)">${pk.other ? `${pk.other} reading(s) at another work % left out. ` : ''}Levels seen: ${Ls.map(L => `${L}: ${escapeHtml(String(ev[L].effect ?? '—'))}${ev[L].maint != null ? ' / ' + escapeHtml(fmt(ev[L].maint)) : ''}${ev[L].eng ? ' / ' + escapeHtml(fmt(ev[L].eng)) + ' eng' : ''}`).join(' · ')}</div>`; })()}
+                        <div style="font-size:10px; color:var(--muted)">${pk.other ? `${pk.other} reading(s) at another work % left out. ` : ''}Levels seen: ${Ls.map(L => `${L}: ${escapeHtml(String(ev[L].effect ?? '—'))}${ev[L].maint != null ? ' / ' + escapeHtml(fmt(ev[L].maint)) : ''}${ev[L].eng ? ' / ' + escapeHtml(fmt(ev[L].eng)) + ' eng' : ''}${Object.entries(ev[L].mres || {}).map(([r, v]) => ' / ' + escapeHtml(fmt(v) + ' ' + r)).join('')}`).join(' · ')}</div>`; })()}
                 <button class="sa-btn sa-ff-clear" data-n="${escapeHtml(nm)}" style="margin-top:4px">Clear ${escapeHtml(nm)}</button>
                 ${canShare ? `<button class="sa-btn sa-ff-share" data-n="${escapeHtml(nm)}" style="margin-top:4px" title="Share these formulas with every player (Known formulas)">★ Share with everyone</button>
                     ${ffShared()[nm] ? `<button class="sa-btn sa-ff-unshare" data-n="${escapeHtml(nm)}" style="margin-top:4px">Stop sharing</button>` : ''}` : ''}</details>`;
