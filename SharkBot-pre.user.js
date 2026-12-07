@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.71
+// @version      4.2.72
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.71';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.72';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -9515,11 +9515,18 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (view) view.querySelectorAll('details.sa-dd').forEach(d => { const k = key(d); if (k in ffOpen) d.open = ffOpen[k];
             d.addEventListener('toggle', () => { if (k) ffOpen[k] = d.open; }); });
     }
+    function ffExact(v) {
+        if (Math.abs(v) < 1e6) return Number.isInteger(v) ? v.toLocaleString('en-US') : String(+v.toFixed(3));
+        const t = fmt(v), u = t.match(/[A-Za-z]+$/), e = Math.floor(Math.log10(Math.abs(v)) / 3) * 3;
+        return u ? `${+(v / Math.pow(10, e)).toFixed(3)} ${u[0]}` : t;
+    }
     function renderFormulaFinder0() {
         const view = document.getElementById('sa-ff-view'); if (!view) return;
         const all = ffLoad(), names = Object.keys(all).filter(n => !n.startsWith('__eff:')).sort();
         if (!names.length) { view.innerHTML = ffHubHtml() + '<div class="sa-empty">Nothing yet. In the game, open a facility\'s upgrade window and set Upgrade amount to 1, 2, 3, 5, 10, 20, 50, 100… SharkBot saves each one here.</div>'; return; }
-        const f = v => v == null ? '—' : escapeHtml(fmt(v));
+        // Readings shown as exactly as the game shows them (since v4.2.72): whole numbers below a million in full (23,144), bigger ones
+        // with up to 3 decimals of their unit (2.517 T), not rounded to 2
+        const f = v => v == null ? '—' : escapeHtml(ffExact(v));
         const canShare = !!adminCreds && adminOwner !== false;
         view.innerHTML = ffHubHtml() + names.map(nm => {
             const list = all[nm], res = Array.from(new Set(list.flatMap(x => Object.keys(x.costs))));
@@ -9551,7 +9558,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                         ${[...new Set(Ls.flatMap(L => Object.keys(ev[L].mres || {})))].map(r => { const m = ffFitLevel(Ls.map(L => ({ L, V: (ev[L].mres || {})[r] })));
                             return `<tr><td>${escapeHtml(r)} per tick</td><td><code>${escapeHtml(txt(m))}</code></td><td class="sa-num">${fit(m)}</td></tr>`; }).join('')}
                         ${Ls.some(L => ev[L].eng) ? `<tr><td>Engineers needed</td><td><code>${escapeHtml(txt(fg))}</code></td><td class="sa-num">${fit(fg)}</td></tr>` : ''}</tbody></table>
-                        <div style="font-size:10px; color:var(--muted)">${pk.other ? `${pk.other} reading(s) at another work % left out. ` : ''}Levels seen: ${Ls.map(L => `${L}: ${escapeHtml(String(ev[L].effect ?? '—'))}${ev[L].maint != null ? ' / ' + escapeHtml(fmt(ev[L].maint)) : ''}${ev[L].eng ? ' / ' + escapeHtml(fmt(ev[L].eng)) + ' eng' : ''}${Object.entries(ev[L].mres || {}).map(([r, v]) => ' / ' + escapeHtml(fmt(v) + ' ' + r)).join('')}`).join(' · ')}</div>`; })()}
+                        <div style="font-size:10px; color:var(--muted)">${pk.other ? `${pk.other} reading(s) at another work % left out. ` : ''}Levels seen: ${Ls.map(L => `${L}: ${escapeHtml(String(ev[L].effect ?? '—'))}${ev[L].maint != null ? ' / ' + escapeHtml(ffExact(ev[L].maint)) : ''}${ev[L].eng ? ' / ' + escapeHtml(ffExact(ev[L].eng)) + ' eng' : ''}${Object.entries(ev[L].mres || {}).map(([r, v]) => ' / ' + escapeHtml(ffExact(v) + ' ' + r)).join('')}`).join(' · ')}</div>`; })()}
                 <button class="sa-btn sa-ff-clear" data-n="${escapeHtml(nm)}" style="margin-top:4px">Clear ${escapeHtml(nm)}</button>
                 ${canShare ? `<button class="sa-btn sa-ff-share" data-n="${escapeHtml(nm)}" style="margin-top:4px" title="Share these formulas with every player (Known formulas)">★ Share with everyone</button>
                     ${ffShared()[nm] ? (ffShared()[nm].verified ? `<button class="sa-btn sa-ff-lock" data-n="${escapeHtml(nm)}" data-lock="0" style="margin-top:4px" title="Verified formulas can't be replaced or stopped until unlocked">🔒 Unlock</button>`
