@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.2.61
+// @version      4.2.62
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.61';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.2.62';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -10289,7 +10289,11 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             break-even counts that ramp; slices are ranked the same way.</div>`);
         out.style.whiteSpace = 'normal';
         out.innerHTML = H.join('');
-        try { renderStepPlan(opts, cap, notes); } catch (e) { const o = document.getElementById('sa-sp-result'); if (o) o.textContent = 'Step plan failed: ' + e.message; }
+        // The step plan is heavy, so it only runs when its button is clicked (since v4.2.62: running it on every save froze the game)
+        const spo = document.getElementById('sa-sp-result');
+        if (spo && !spo.dataset.ran) { spo.style.whiteSpace = 'normal'; spo.innerHTML = '<button class="sa-btn" id="sa-sp-run">Work out step plan</button>';
+            spo.querySelector('#sa-sp-run').addEventListener('click', () => { spo.dataset.ran = '1'; spo.textContent = 'Working…';
+                setTimeout(() => { try { renderStepPlan(opts, cap, notes); } catch (e) { spo.textContent = 'Step plan failed: ' + e.message; } spo.dataset.ran = ''; }, 30); }); }
     }
 
     // ---------- Step plan (since v4.2.61) ----------
@@ -10301,29 +10305,33 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const out = document.getElementById('sa-sp-result'); if (!out) return;
         const bIn = document.getElementById('sa-sp-batch'), tIn = document.getElementById('sa-sp-turns');
         [[bIn, 'sa-sp-batch'], [tIn, 'sa-sp-turns']].forEach(([el, k]) => { if (el && !el.dataset.wired) { el.dataset.wired = '1'; el.value = GM_getValue(k, '');
-            el.addEventListener('change', () => { GM_setValue(k, el.value); renderOptimizer(); }); } });
+            el.addEventListener('change', () => { GM_setValue(k, el.value); }); } });
         let vp = null; try { vp = voPlan(); } catch (e) {}
         if (!vp || vp.error || !(vp.turns > 0)) { out.textContent = 'Needs the Value Optimizer: fill Credit Gen / Resource Gen so turns have a value.'; return; }
         const tv = vp.week / 7 / vp.turns, tpd = empireTpd() || vp.turns;
         let B = Math.max(1, Math.round(parseNumber(GM_getValue('sa-sp-batch', '')) || 10));
         const T = Math.max(B, Math.round(parseNumber(GM_getValue('sa-sp-turns', '')) || tpd));
         // At most 300 batches, so the page doesn't freeze: a smaller batch is raised and said so
-        const B0 = B; if (T / B > 300) B = Math.ceil(T / 300);
+        const B0 = B; if (T / B > 100) B = Math.ceil(T / 100);
         const market = getMarket(), buy = n => { const m = (market?.resources || []).find(r => r.name.toLowerCase() === n.toLowerCase()); return m ? m.buyPrice : null; };
         const use = opts.filter(o => o.hasGain !== false && o.gain);
         const stepCost = (o, E) => { const a = o.cum(E), b = o.cum(E + 1); if (!isFinite(b.credits)) return Infinity;
             let c = b.credits - a.credits; for (const n of Object.keys(b.mats || {})) { const q = (b.mats[n] || 0) - ((a.mats || {})[n] || 0); if (q > 0) { const p = buy(n); if (p == null) return Infinity; c += q * p; } }
             if (o.trainCost) c += o.trainCost(E + 1) - o.trainCost(E);
             return c; };
+        const memo = use.map(() => ({}));
+        const costAt = (i, E) => { const m = memo[i]; if (!(E in m)) { const o = use[i]; m[E] = { c: stepCost(o, E), g: o.gain(E + 1) - o.gain(E) }; } return m[E]; };
+        const t0 = Date.now(); let cut = false;
         const run = (batch) => {
             const lv = use.map(o => o.L0), log = []; let credits = cap.available, inc = 0, left = T, days = 0;
             while (left > 0) {
                 const b = Math.min(batch, left); left -= b;
                 const dt = b / tpd; days += dt; credits += inc * dt + b * tv;
                 const bought = {};
-                for (let k = 0; k < 400; k++) {
+                for (let k = 0; k < 200; k++) {
+                    if (Date.now() - t0 > 3000) { cut = true; break; }   // never hold the page longer than 3 s
                     let best = -1, br = 0, bc = 0;
-                    use.forEach((o, i) => { const c = stepCost(o, lv[i]); if (!(c > 0) || c > credits) return; const g = o.gain(lv[i] + 1) - o.gain(lv[i]); if (g / c > br) { br = g / c; best = i; bc = c; } });
+                    use.forEach((o, i) => { const x = costAt(i, lv[i]), c = x.c; if (!(c > 0) || c > credits) return; const g = x.g; if (g / c > br) { br = g / c; best = i; bc = c; } });
                     if (best < 0) break;
                     const o = use[best]; inc += o.gain(lv[best] + 1) - o.gain(lv[best]); credits -= bc; lv[best]++; bought[o.label] = (bought[o.label] || [lv[best] - 1, 0]); bought[o.label][1] = lv[best];
                 }
@@ -10336,7 +10344,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         L.push(`<table class="sa-unit-table sa-stmt"><thead><tr><th></th><th class="sa-num">Batches of ${B.toLocaleString()}</th><th class="sa-num">All ${T.toLocaleString()} at once</th></tr></thead><tbody>
             <tr><td>Income gained per day</td><td class="sa-num">${f(steps.inc)}</td><td class="sa-num">${f(once.inc)}</td></tr>
             <tr><td>Credits left at the end</td><td class="sa-num">${f(steps.credits)}</td><td class="sa-num">${f(once.credits)}</td></tr></tbody></table>`);
-        if (B !== B0) L.push(`<div class="sa-slot-meta">Batches of ${B0} would take ${Math.ceil(T / B0).toLocaleString()} steps, so ${B.toLocaleString()} are used (at most 300 steps). Lower Turns to plan for smaller batches.</div>`);
+        if (cut) L.push(`<div class="sa-slot-meta sa-warn">Stopped after 3 seconds, so the plan is partial: use bigger batches or fewer turns.</div>`);
+        if (B !== B0) L.push(`<div class="sa-slot-meta">Batches of ${B0} would take ${Math.ceil(T / B0).toLocaleString()} steps, so ${B.toLocaleString()} are used (at most 100 steps). Lower Turns to plan for smaller batches.</div>`);
         const diff = steps.inc - once.inc;
         L.push(`<div style="margin:6px 0">${Math.abs(diff) < 1e-9 ? 'Same result either way.' : diff > 0 ? `<b>Batches win:</b> +${f(diff)} income a day, because upgrades bought early earn during the rest of the turns.` : `<b>All at once wins</b> by ${f(-diff)} a day: big levels cost less per gain than small steps.`}</div>`);
         L.push('<div class="sa-label" style="margin:8px 0 4px">First batches</div>' + steps.log.map((x, i) => {
