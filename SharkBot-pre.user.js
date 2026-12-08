@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.8.0
+// @version      4.8.1
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.8.0';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.8.1';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -5389,7 +5389,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 hasGain: !!gain,
                 // turns to train the extra workers, and what those turns are worth
                 trainTurns: kind && wpt ? (E) => (size(E) - size(L0)) / wpt : () => 0,
-                trainCost: kind && wpt && tv != null ? (E) => (size(E) - size(L0)) / wpt * tv : () => 0,
+                // + the untrained units they're trained from, at market price when listed (since v4.8.1)
+                trainCost: kind && wpt && tv != null ? (E) => (size(E) - size(L0)) * (tv / wpt + (fpPrice('Untrained', false) ?? fpPrice('Slaves', false) ?? 0)) : () => 0,
             });
         });
         if (use.tick) {
@@ -10502,13 +10503,26 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     function fpEff(f, re) { const k = Object.keys(f.effects || {}).find(n => re.test(n)); return k ? f.effects[k] : null; }
     // Upgrade cost of level k (credits + materials at buy price); null when something has no price
     function fpLevelCost(f, k) { let c = 0; for (const r of Object.keys(f.fits || {})) { const q = Math.round(ffLevel(f.fits[r], k)); if (!q) continue; const p = fpPrice(r, false); if (p == null) return null; c += q * p; } return c; }
+    // Training (since v4.8.1): units a facility needs are trained, not bought: turns = units ÷ that unit's per-turn rate (Training
+    // calculator), each turn worth the Value Optimizer's turn value, plus the untrained units used up (market price when listed)
+    let fpTvMemo = null;
+    function fpTurnValue() { if (fpTvMemo && Date.now() - fpTvMemo.at < 5000) return fpTvMemo.v; let v = 0; try { const vp = voPlan(); if (vp && !vp.error && vp.turns > 0) v = vp.week / 7 / vp.turns; } catch (e) {} fpTvMemo = { at: Date.now(), v }; return v; }
+    function fpTrain(slot, n, key) { if (!(n > 0)) return { turns: 0, credits: 0 }; const r = (trPerTurn(slot) || {})[key]; if (!(r > 0)) return null;
+        const turns = n / r, up = fpPrice('Untrained', false) ?? fpPrice('Slaves', false); return { turns, credits: turns * fpTurnValue() + (up != null ? n * up : 0) }; }
+    // Upkeep of a facility per day at level L: maintenance credits + resources it uses at market price (energy is handled apart)
+    function fpUpkeepDay(f, L) { let u = 0; Object.keys(f.effects || {}).forEach(k => { const v = fpEffAt(f.effects[k], L);
+        if (/^maintenance/i.test(k)) u += v; else if (/per tick$/i.test(k) && !/^energy/i.test(k)) { const p = fpPrice(k.replace(/\s*per tick$/i, ''), false); if (p != null) u += v * p; } }); return u * FP_TICKS; }
     // Cheapest extra ⚡ per tick on a planet: the next level of each energy producer there, cost ÷ energy it adds
     const FP_PRODUCERS = [['Coal Power', /^coal\s*power$/i], ['Solar Power', /^solar\s*power$/i], ['Wind Power', /^wind\s*power$/i], ['Tritium Power', /^tritium\s*power$/i]];
     function fpEnergyUnit(slot) {
         let best = null;
         FP_PRODUCERS.forEach(([n, re]) => { const f = fpFormula(n), L = fpFacLevel(slot, re); if (!f || L == null) return;
             const e = fpEff(f, /^effect/i), use = fpEff(f, /^energy per tick/i), c = fpLevelCost(f, L + 1); if (!e || c == null) return;
-            const de = fpEffAt(e, L + 1) - fpEffAt(e, L) - (use ? fpEffAt(use, L + 1) - fpEffAt(use, L) : 0); if (!(de > 0)) return; const u = c / de; if (!best || u < best.per) best = { per: u, by: n }; });
+            const de = fpEffAt(e, L + 1) - fpEffAt(e, L) - (use ? fpEffAt(use, L + 1) - fpEffAt(use, L) : 0); if (!(de > 0)) return;
+            // its engineers are trained, and its upkeep (credits, coal, tritium) is paid every day for each ⚡ it makes (since v4.8.1)
+            const eng = fpEff(f, /engineers/i), tr = eng ? fpTrain(slot, fpEffAt(eng, L + 1) - fpEffAt(eng, L), 'docs') : { credits: 0 };
+            const u = (c + (tr ? tr.credits : 0)) / de, up = (fpUpkeepDay(f, L + 1) - fpUpkeepDay(f, L)) / de;
+            if (!best || u + up * 30 < best.per + best.upkeep * 30) best = { per: u, upkeep: up, by: n }; });
         return best;
     }
     // Energy storage: SSB or storage facilities on the planet, cheapest per EU first, until the need is covered
@@ -10543,7 +10557,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     }
     // Facility options for one planet. Income Facility and Tick Generator come from Best Spend's own options already.
     function fpFacOptions(slot, notes) {
-        const pn = shortName(slot), out = [], engP = fpPrice('Engineers', false), eu = fpEnergyUnit(slot);
+        const pn = shortName(slot), out = [], eu = fpEnergyUnit(slot); let noTrain = false;
         const prod = (name, re, effRe, resName) => ({ name, re, value: (f, L) => { const e = fpEff(f, effRe); const p = fpPrice(resName, true); return e && p != null ? fpEffAt(e, L) * FP_TICKS * p : null; } });
         const DEFS = [prod('Gold Mines', /^gold\s*mines?$/i, /gold/i, 'Gold'), prod('Iron Mines', /^iron\s*mines?$/i, /iron/i, 'Iron'),
             prod('Blast Furnace', /blast\s*furnace/i, /steel/i, 'Steel'), prod('Wood Cutters', /wood\s*cutters?/i, /coal\/tick/i, 'Coal'),
@@ -10555,18 +10569,19 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 return Math.min(base * fpEffAt(e, L) / 100, spare) * pr; } }];
         DEFS.forEach(d => {
             const f = fpFormula(d.name), L0 = fpFacLevel(slot, d.re); if (!f || L0 == null) return;
-            const upkeep = (L) => { let u = 0; Object.keys(f.effects || {}).forEach(k => { const m = f.effects[k], v = fpEffAt(m, L);
-                if (/^maintenance/i.test(k)) u += v; else if (/per tick$/i.test(k) && !/^energy/i.test(k)) { const r = k.replace(/\s*per tick$/i, ''); const p = fpPrice(r, false); if (p != null) u += v * p; } }); return u * FP_TICKS; };
-            const gainAt = (L) => { const v = d.value(f, L); return v == null ? null : v - upkeep(L); };
+            const enU = fpEff(f, /^energy per tick/i);
+            // profit = what it makes − its upkeep − the upkeep of the producers that power it (energy need per tick, since v4.8.1)
+            const gainAt = (L) => { const v = d.value(f, L); return v == null ? null : v - fpUpkeepDay(f, L) - (enU && eu ? fpEffAt(enU, L) * eu.upkeep : 0); };
             if (gainAt(L0 + 1) == null) { notes.push(`${d.name} (${pn}): not valued, a price or input is missing`); return; }
             const en = fpEff(f, /^energy per tick/i), eng = fpEff(f, /engineers/i), memo = {};
             const step = (E) => { if (E in memo) return memo[E]; let c = fpLevelCost(f, E + 1); if (c != null) {
                     const dE = en ? fpEffAt(en, E + 1) - fpEffAt(en, E) : 0; if (dE > 0) c = eu ? c + dE * eu.per : null;
-                    const dG = eng ? fpEffAt(eng, E + 1) - fpEffAt(eng, E) : 0; if (c != null && dG > 0 && engP != null) c += dG * engP; }
+                    const dG = eng ? fpEffAt(eng, E + 1) - fpEffAt(eng, E) : 0; if (c != null && dG > 0) { const tr = fpTrain(slot, dG, 'docs'); if (tr) c += tr.credits; else noTrain = true; } }
                 return (memo[E] = c == null ? Infinity : c); };
             out.push({ label: `${d.name} (${pn})`, L0, facility: true, step, gain: (E) => (gainAt(E) ?? 0) - (gainAt(L0) ?? 0), hasGain: true });
         });
-        if (engP == null) notes.push('Engineers have no market price, so facility engineers are not counted as a cost (scan Market)');
+        if (!((trPerTurn(slot) || {}).docs > 0)) noTrain = true;
+        if (noTrain) notes.push(`${pn}: engineers' training isn't counted, fill the Training calculator (Barracks level)`);
         return out;
     }
     var fpCache = null;
