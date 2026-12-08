@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.10.0
+// @version      4.10.1
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.10.0';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.10.1';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -7655,7 +7655,15 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     setInterval(() => { try { checkFormulaFinder(); } catch (e) {} }, 1000);   // formula finder (since v4.2.38)
     try { ttTabShow(); } catch (e) {}   // TRAP tracker tab only for managers (since v4.2.16)
     setInterval(() => { if (!sbView) checkUpdate(false, 15 * 60e3); }, 15 * 60e3);
-    setInterval(() => { try { readGameOrder(); } catch (e) {} }, 3000);   // the game's planet order, also from a picker list opened later (since v3.19.0)   // every 15 minutes (since v3.14.1)
+    setInterval(() => { try { readGameOrder(); } catch (e) {} }, 3000);
+    // Turns you hold, read from the game's top bar (#turns_bar) on any page (since v4.10.1); saved only when it changes
+    function readTurnsBar() {
+        const xp = (q) => { try { return document.evaluate(q, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; } catch (e) { return null; } };
+        const el = xp('/html/body/div[1]/section/my-app/div/upperbar/div/div/table[2]/tr[2]/td[2]/div/span/span') || xp('//upperbar//table[2]//tr[2]/td[2]/div/span/span')
+            || document.querySelector('#turns_bar span span'); if (!el) return;
+        const v = parseGameNumber(String(el.textContent || '').split('/')[0]); if (v == null || !isFinite(v)) return;
+        const old = GM_getValue('sa-turns-bar', null); if (!old || old.v !== v) GM_setValue('sa-turns-bar', { v, at: Date.now() }); }
+    setInterval(() => { try { readTurnsBar(); } catch (e) {} }, 3000);   // the game's planet order, also from a picker list opened later (since v3.19.0)   // every 15 minutes (since v3.14.1)
 
     // ---------- Players (/openapi/online_users) ----------
     // The API lists only who is online now: { user_id, user_name, alliance? }. Every player seen is kept:
@@ -10625,6 +10633,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         // Only what you have now (since v4.6.1): your credits and resources (Capital) and the turns you hold; nothing earned later is spent
         let turnsNow = null, tAt = 0; planetIds().forEach(id => { const inv = GM_getValue('sa-inv-' + id, null); const it = (inv?.items || []).find(x => /^turns?$/i.test(cleanName(x.name || '')));
             if (it && new Date(inv.savedAt || 0).getTime() >= tAt) { tAt = new Date(inv.savedAt || 0).getTime(); turnsNow = it.count ?? it.value ?? it.amount ?? null; } });
+        { const tb = GM_getValue('sa-turns-bar', null); if (tb && tb.v != null && tb.at >= tAt) turnsNow = tb.v; }   // the top bar (since v4.10.1)
         const typedT = parseNumber(GM_getValue('sa-fp-turns', '')), T = Math.max(0, Math.round(typedT ?? turnsNow ?? 0));
         // One goal (since v4.7.0): the most increased profit a day from your credits (and what they're worth) and turns together.
         // No pay-back limit unless one is typed; every level that adds profit is fair game, the most profit per credit first.
