@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.5.0
+// @version      4.6.0
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.5.0';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.6.0';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -1207,19 +1207,12 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                     <div class="sa-recommend" id="sa-opt-result">—</div>
                 </div>
                 <div class="sa-section">
-                    <div class="sa-label">Step plan: spend turns in batches</div>
+                    <div class="sa-label">Forward plan: what to buy and when</div>
                     <div class="sa-form">
-                        <label title="Turns spent in each batch. After each batch the credits it made are spent on the best upgrade, so income grows before the next batch">Turns per batch <input type="text" id="sa-sp-batch" placeholder="10" /></label>
-                        <label title="How many turns the plan covers. Empty = one day of turns from your Tick Generators">Turns to plan <input type="text" id="sa-sp-turns" placeholder="1 day" /></label>
+                        <label title="How far ahead to plan. A level is only bought if it pays for itself before then">Days ahead <input type="text" id="sa-fp-days" placeholder="30" /></label>
+                        <label title="Turns spent per batch. Empty = SharkBot tries several sizes and uses the best">Turns per batch <input type="text" id="sa-fp-batch" placeholder="best" /></label>
                     </div>
-                    <div class="sa-recommend" id="sa-sp-result">—</div>
-                </div>
-                <div class="sa-section">
-                    <div class="sa-label">Timeline: what to buy and when</div>
-                    <div class="sa-form">
-                        <label title="How far ahead to plan. Each level is only bought if it pays for itself before then, and is ranked by what it earns until then">Days ahead <input type="text" id="sa-tl-days" placeholder="30" /></label>
-                    </div>
-                    <div class="sa-recommend" id="sa-tl-result">—</div>
+                    <div class="sa-recommend" id="sa-fp-result">—</div>
                 </div>
             </div>
             <div class="sa-pane" data-pane="missions">
@@ -10217,6 +10210,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const energyCost = (need) => {
             if (!(need > enCap)) return { ssb: 0, credits: 0 };
             const n = Math.ceil((need - enCap) / perSSB);
+            // Since v4.6.0 storage facilities (Tritium Accumulator, Energy Core…) are compared with SSB and the cheapest mix is used
+            let q = null; try { q = fpStorageQuote(slot, need - enCap, { enCap, perSSB, ssbPrice }); } catch (e) {}
+            if (q && q.credits != null && (ssbPrice == null || q.credits < n * ssbPrice)) return { ssb: q.ssb, credits: q.credits, via: q.text };
             return { ssb: n, credits: ssbPrice != null ? n * ssbPrice : null };
         };
         return { slot, sci, comTech, brain, reqCard, spdCard, rppt, mult, enCap, perSSB, ssbPrice, energyCost };
@@ -10473,42 +10469,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
               : cap.pct < 100 ? `<tr><td>× ${cap.pct}% to spend</td><td class="sa-num">${f(cap.available)}</td></tr>` : ''}
             </tbody></table>${cap.unpriced.length ? `<div class="sa-slot-meta">No market price for: ${escapeHtml(cap.unpriced.join(', '))}</div>` : ''}`);
         // Plan
-        H.push(`<div class="sa-label" style="margin:10px 0 4px">Best split (most credits per day)</div>`);
-        if (!plan.rows.length) H.push('<div class="sa-empty">Nothing affordable that adds income.</div>');
-        else {
-            const gainOf = (r) => r.o.what === 'turns' ? `+${f(r.o.turnsGain(r.E))} turns/day${r.o.tpmAt ? ` (TPM ${tpmText(r.o.tpmAt(r.o.L0))} → ${tpmText(r.o.tpmAt(r.E))})` : ''}`
-                : r.o.research ? (() => { const c = r.o.cum(r.E); return `Lv ${r.o.L0} → ${r.E}${c.energySSB ? `<br><span title="Level ${r.E} needs ${escapeHtml(fmt(c.energyNeed))} energy; the planet stores ${escapeHtml(fmt(researchCtxCap()))} (your SSB included). Bought as SSB at the market buy price, part of Cost now.">⚡ +${f(c.energySSB)} SSB storage (${f(c.energyCredits)})</span>` : ''}`; })()
-                : r.o.sizeGain ? `+${f(r.o.sizeGain(r.E))} ${escapeHtml(r.o.what || 'size')}` : `Lv ${r.o.L0} → ${r.E}`;
-            H.push(`<div style="overflow-x:auto"><table class="sa-unit-table sa-traps-table">
-                <thead><tr><th>Upgrade</th><th>Levels</th><th title="Credits and materials spent now (resources you hold count at their market sell price)">Cost now</th><th title="What the upgrade gives">Adds</th><th title="Turns you spend training the new workers; the rest is trained free by passive training. Under it: all turns needed, and how many days of turns that is">Your turns</th><th title="Extra credits per day once every new worker is trained">Credits/day</th><th title="Days until every new worker is trained and the full Credits/day is reached">Full in</th><th title="Days until the credits spent are earned back, with income growing as workers are trained. Turns aren't counted">Pays back (credits)</th><th title="Same, but the turns you spend are counted as a cost too, at your Value Optimizer turn value">Pays back (+ turns)</th></tr></thead>
-                <tbody>${plan.rows.map(r => `<tr>
-                    <td class="sa-trap-name" title="${escapeHtml(r.o.label)}">${escapeHtml(r.o.label)}</td>
-                    <td class="sa-num" title="${r.o.L0.toLocaleString()} → ${r.E.toLocaleString()}">+${r.levels.toLocaleString()}</td>
-                    <td class="sa-num">${f(r.spent)}</td>
-                    <td class="sa-num">${gainOf(r)}</td>
-                    <td class="sa-num" title="${r.tCost > 0 ? 'worth ' + escapeHtml(fmt(r.tCost)) : ''}">${r.tTurns > 0 ? escapeHtml(exT(r.tYour)) + `<div style="font-size:9px; color:var(--muted)">of ${escapeHtml(exT(r.tTurns))} (rest free)${r.tDays ? ` · ${dd(r.tDays)}` : ''}</div>` : '—'}</td>
-                    <td class="sa-num sa-diff-pos">${r.o.hasGain ? '+' + f(r.gain) : '—'}</td>
-                    <td class="sa-num">${r.tDays ? dd(r.tDays) : 'now'}</td>
-                    <td class="sa-num">${r.o.hasGain ? dd(r.beC) : '—'}</td>
-                    <td class="sa-num">${r.o.hasGain ? (r.tCost > 0 ? dd(r.be) : 'same') : '—'}</td></tr>`).join('')}
-                <tr class="sa-stmt-total"><td>Total</td><td></td><td class="sa-num">${f(plan.spent)}</td><td></td>
-                    <td class="sa-num" title="${plan.tCost > 0 ? 'worth ' + escapeHtml(fmt(plan.tCost)) : ''}">${plan.tTurns > 0 ? f(plan.tTurns) + (plan.tDays ? `<div style="font-size:9px; color:var(--muted)">${dd(plan.tDays)} of turns</div>` : '') : '—'}</td>
-                    <td class="sa-num sa-diff-pos">+${f(plan.gain)}</td><td class="sa-num">${plan.tDays ? dd(plan.tDays) : 'now'}</td><td class="sa-num">${plan.gain > 0 ? dd(plan.beC) : '—'}</td><td class="sa-num">${plan.gain > 0 ? (plan.tCost > 0 ? dd(plan.be) : 'same') : '—'}</td></tr>
-                </tbody></table></div>`);
-            const meta = [];
-            if (plan.left > 0) meta.push(`Left over: ${f(plan.left)}`);
-            if (plan.left > 0 && plan.stops && plan.stops.length) plan.stops.forEach(m => meta.push('Stopped: ' + escapeHtml(m)));
-            if (plan.tCost > 0) meta.push(`Training turns are worth ${f(plan.tCost)} at the Value Optimizer average turn (hover for each)`);
-            if (mats.length) meta.push('Materials used: ' + mats.map(n => `${escapeHtml(n)} ${f(plan.used[n])}`).join(', '));
-            meta.forEach(m => H.push(`<div class="sa-slot-meta" style="margin-top:3px">${m}</div>`));
-        }
-        // Compared with the Income Facility (since v3.13.0): the same credits on the planet where it earns most
-        if (plan.rows.length && plan.gain > 0) {
-            const cs = ids.map(id => ({ id, c: incomeFacCompare(id, plan.spent) })), ok = cs.filter(x => !x.c.error).sort((a, b) => b.c.gain - a.c.gain);
-            const pick = ok[0] || cs[0];
-            H.push(`<div class="sa-label" style="margin:10px 0 4px">Compared with Income Facility${pick && !pick.c.error ? ' · ' + escapeHtml(shortName(pick.id)) : ''}</div>
-                <pre class="sa-recommend" style="margin:0; white-space:pre-wrap">${escapeHtml(incomeFacLines(pick.id, plan.spent, plan.gain, plan.p30, plan.tCost).slice(2).join('\n'))}</pre>`);
-        }
+        // The one-off split, step plan and timeline were replaced by the forward plan below (since v4.6.0)
         // Options and notes
         H.push(`<div class="sa-label" style="margin:10px 0 4px">Options looked at</div><div class="sa-slot-meta">${
             opts.map(o => escapeHtml(o.label) + (o.hasGain ? '' : ' <span style="color:var(--dim)">(no gain model)</span>')).join(' · ') || 'none'}</div>`);
@@ -10521,15 +10482,149 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             break-even counts that ramp; slices are ranked the same way.</div>`);
         out.style.whiteSpace = 'normal';
         out.innerHTML = H.join('');
-        // The step plan is heavy, so it only runs when its button is clicked (since v4.2.62: running it on every save froze the game)
-        const tlo = document.getElementById('sa-tl-result');
-        if (tlo && !tlo.dataset.ran) { tlo.style.whiteSpace = 'normal'; tlo.innerHTML = '<button class="sa-btn" id="sa-tl-run">Work out timeline</button>';
-            tlo.querySelector('#sa-tl-run').addEventListener('click', () => { tlo.dataset.ran = '1'; tlo.textContent = 'Working…';
-                setTimeout(() => { try { renderTimeline(opts, cap); } catch (e) { tlo.textContent = 'Timeline failed: ' + e.message; } tlo.dataset.ran = ''; }, 30); }); }
-        const spo = document.getElementById('sa-sp-result');
-        if (spo && !spo.dataset.ran) { spo.style.whiteSpace = 'normal'; spo.innerHTML = '<button class="sa-btn" id="sa-sp-run">Work out step plan</button>';
-            spo.querySelector('#sa-sp-run').addEventListener('click', () => { spo.dataset.ran = '1'; spo.textContent = 'Working…';
-                setTimeout(() => { try { renderStepPlan(opts, cap, notes); } catch (e) { spo.textContent = 'Step plan failed: ' + e.message; } spo.dataset.ran = ''; }, 30); }); }
+        // The forward plan is heavy, so it only runs when its button is clicked (since v4.6.0)
+        const fpo = document.getElementById('sa-fp-result');
+        if (fpo && !fpo.dataset.ran) { fpo.style.whiteSpace = 'normal'; fpo.innerHTML = '<button class="sa-btn" id="sa-fp-run">Work out forward plan</button>';
+            fpo.querySelector('#sa-fp-run').addEventListener('click', () => { fpo.dataset.ran = '1'; fpo.textContent = 'Working…';
+                setTimeout(() => { try { renderForwardPlan(opts, cap, notes); } catch (e) { fpo.textContent = 'Forward plan failed: ' + e.message; } fpo.dataset.ran = ''; }, 30); }); }
+    }
+
+
+    // ---------- Forward plan (since v4.6.0) ----------
+    // One plan from now: turns are spent in batches, each batch's credits buy the upgrade that earns most per credit over the days left
+    // (only if it pays back before then). Options: Best Spend's areas (with training), Tick Generator, Income Facility and research,
+    // plus facilities from the verified / shared formulas. A facility level costs its upgrade (credits and materials at the market buy
+    // price), the engineers it needs (market price) and the energy it uses (charged at the cheapest producer's cost per ⚡ on that planet,
+    // so energy use never outruns production). Its gain is what it makes per day minus its upkeep (credits and resources per tick).
+    const FP_TICKS = 1440;   // a tick is one minute
+    function fpEffAt(m, L) { if (!m || !(L > 0)) return 0; const v = m.kind === 'exp' ? (m.a || 0) * Math.pow(m.r, L) : (m.a || 0) + (m.b || 0) * Math.pow(L, m.p);
+        return m.step ? m.step * Math.round(v) : m.floor ? Math.floor(v + 1e-9) : v; }
+    function fpPrice(name, sell) { if (/^credits?$/i.test(name)) return 1; const m = marketRes(new RegExp('^' + String(name).replace(/[^a-z ]/gi, '').trim(), 'i'));
+        return m ? (sell ? (m.sellPrice ?? m.buyPrice) : (m.buyPrice ?? m.sellPrice)) ?? null : null; }
+    function fpFacLevel(slot, re) { const it = (getFSlot(slot)?.items || []).find(i => i.kind !== 'area' && re.test(cleanName(i.name))); return it ? (levelFrom(it).value || 0) : null; }
+    function fpFormula(name) { const sh = ffShared(); const k = Object.keys(sh).find(n => n.toLowerCase() === name.toLowerCase()); return k ? sh[k] : null; }
+    function fpEff(f, re) { const k = Object.keys(f.effects || {}).find(n => re.test(n)); return k ? f.effects[k] : null; }
+    // Upgrade cost of level k (credits + materials at buy price); null when something has no price
+    function fpLevelCost(f, k) { let c = 0; for (const r of Object.keys(f.fits || {})) { const q = Math.round(ffLevel(f.fits[r], k)); if (!q) continue; const p = fpPrice(r, false); if (p == null) return null; c += q * p; } return c; }
+    // Cheapest extra ⚡ per tick on a planet: the next level of each energy producer there, cost ÷ energy it adds
+    const FP_PRODUCERS = [['Coal Power', /^coal\s*power$/i], ['Solar Power', /^solar\s*power$/i], ['Wind Power', /^wind\s*power$/i], ['Tritium Power', /^tritium\s*power$/i]];
+    function fpEnergyUnit(slot) {
+        let best = null;
+        FP_PRODUCERS.forEach(([n, re]) => { const f = fpFormula(n), L = fpFacLevel(slot, re); if (!f || L == null) return;
+            const e = fpEff(f, /^effect/i), use = fpEff(f, /^energy per tick/i), c = fpLevelCost(f, L + 1); if (!e || c == null) return;
+            const de = fpEffAt(e, L + 1) - fpEffAt(e, L) - (use ? fpEffAt(use, L + 1) - fpEffAt(use, L) : 0); if (!(de > 0)) return; const u = c / de; if (!best || u < best.per) best = { per: u, by: n }; });
+        return best;
+    }
+    // Energy storage: SSB or storage facilities on the planet, cheapest per EU first, until the need is covered
+    const FP_STORAGE = [['Tritium Accumulator', /tritium\s*accumulator/i], ['Energy Core', /energy\s*core/i]];
+    function fpStorageQuote(slot, need, ctx) {
+        if (!(need > 0)) return { credits: 0, ssb: 0, text: '' };
+        const perSSBEU = ctx.ssbPrice != null ? ctx.ssbPrice / ctx.perSSB : Infinity, eu = fpEnergyUnit(slot);
+        const st = FP_STORAGE.map(([n, re]) => ({ n, f: fpFormula(n), L: fpFacLevel(slot, re) })).filter(x => x.f && x.L != null);
+        const next = (x) => { const e = fpEff(x.f, /eu\s*capacity/i); if (!e) return null; const c = fpLevelCost(x.f, x.L + 1); if (c == null) return null;
+            let add = fpEffAt(e, x.L + 1) - fpEffAt(e, x.L); if (/%/.test(Object.keys(x.f.effects).find(k => /eu\s*capacity/i.test(k)) || '')) add = add / 100 * ctx.enCap;
+            const en = fpEff(x.f, /^energy per tick/i), dE = en ? fpEffAt(en, x.L + 1) - fpEffAt(en, x.L) : 0;
+            const cost = c + (dE > 0 ? (eu ? dE * eu.per : Infinity) : 0); return add > 0 ? { cost, add, per: cost / add } : null; };
+        let left = need, credits = 0, ssb = 0; const used = {};
+        for (let guard = 0; left > 0 && guard < 5000; guard++) {
+            let pick = null; st.forEach(x => { const q = next(x); if (q && q.per < perSSBEU && (!pick || q.per < pick.q.per)) pick = { x, q }; });
+            if (!pick) { const n = Math.ceil(left / ctx.perSSB); ssb += n; credits += ctx.ssbPrice != null ? n * ctx.ssbPrice : Infinity; left = 0; break; }
+            credits += pick.q.cost; left -= pick.q.add; pick.x.L++; used[pick.x.n] = (used[pick.x.n] || 0) + 1;
+        }
+        return { credits: isFinite(credits) ? credits : null, ssb, text: Object.entries(used).map(([n, k]) => `${n} +${k}`).concat(ssb ? [`${ssb} SSB`] : []).join(', ') };
+    }
+    // How far each storage facility stays cheaper per EU than SSB (shown in the plan)
+    function fpStorageWorth(slot) {
+        const ctx = rcContext(), perSSBEU = ctx.ssbPrice != null ? ctx.ssbPrice / ctx.perSSB : null;
+        return FP_STORAGE.map(([n, re]) => { const f = fpFormula(n), L0 = fpFacLevel(slot, re); if (!f || L0 == null) return { n, note: f ? 'not on this planet (scan Facilities)' : 'no formula' };
+            const e = fpEff(f, /eu\s*capacity/i); if (!e) return { n, note: 'no EU capacity formula' };
+            const pct = /%/.test(Object.keys(f.effects).find(k => /eu\s*capacity/i.test(k)) || ''), eu = fpEnergyUnit(slot);
+            let L = L0; for (; L < L0 + 5000; L++) { const c = fpLevelCost(f, L + 1); if (c == null) return { n, L0, note: 'a material has no market price' };
+                let add = fpEffAt(e, L + 1) - fpEffAt(e, L); if (pct) add = add / 100 * ctx.enCap;
+                const en = fpEff(f, /^energy per tick/i), dE = en ? fpEffAt(en, L + 1) - fpEffAt(en, L) : 0;
+                const cost = c + (dE > 0 && eu ? dE * eu.per : 0); if (perSSBEU == null || !(add > 0) || cost / add >= perSSBEU) break; }
+            return { n, L0, upTo: L, perSSBEU }; });
+    }
+    // Facility options for one planet. Income Facility and Tick Generator come from Best Spend's own options already.
+    function fpFacOptions(slot, notes) {
+        const pn = shortName(slot), out = [], engP = fpPrice('Engineers', false), eu = fpEnergyUnit(slot);
+        const prod = (name, re, effRe, resName) => ({ name, re, value: (f, L) => { const e = fpEff(f, effRe); const p = fpPrice(resName, true); return e && p != null ? fpEffAt(e, L) * FP_TICKS * p : null; } });
+        const DEFS = [prod('Gold Mines', /^gold\s*mines?$/i, /gold/i, 'Gold'), prod('Iron Mines', /^iron\s*mines?$/i, /iron/i, 'Iron'),
+            prod('Blast Furnace', /blast\s*furnace/i, /steel/i, 'Steel'), prod('Wood Cutters', /wood\s*cutters?/i, /coal\/tick/i, 'Coal'),
+            { name: 'Food Factories', re: /food\s*factor/i, value: (f, L) => { const um = untrainedModel(slot), p = fpPrice('Untrained', true) ?? fpPrice('Slaves', true); if (p == null) return null;
+                return um.base * (0.3 * Math.pow(L, 1.18) + 100) / 100 * (1 + (um.card ? um.card.value / 100 : 0)) * ((um.prod ?? 100) / 100) * FP_TICKS * p; } },
+            { name: 'Compost Factory', re: /compost/i, value: (f, L) => { const e = fpEff(f, /training/i), pp = profsPerTurn(slot), sh = passiveShare(slot, 'profs'), pr = fpPrice('Professors', true);
+                if (!e || !pp || !sh.known || pr == null) return null;
+                const base = pp.n * sh.share * FP_TICKS, um = untrainedModel(slot), spare = Math.max(0, um.perTick * FP_TICKS - base);
+                return Math.min(base * fpEffAt(e, L) / 100, spare) * pr; } }];
+        DEFS.forEach(d => {
+            const f = fpFormula(d.name), L0 = fpFacLevel(slot, d.re); if (!f || L0 == null) return;
+            const upkeep = (L) => { let u = 0; Object.keys(f.effects || {}).forEach(k => { const m = f.effects[k], v = fpEffAt(m, L);
+                if (/^maintenance/i.test(k)) u += v; else if (/per tick$/i.test(k) && !/^energy/i.test(k)) { const r = k.replace(/\s*per tick$/i, ''); const p = fpPrice(r, false); if (p != null) u += v * p; } }); return u * FP_TICKS; };
+            const gainAt = (L) => { const v = d.value(f, L); return v == null ? null : v - upkeep(L); };
+            if (gainAt(L0 + 1) == null) { notes.push(`${d.name} (${pn}): not valued, a price or input is missing`); return; }
+            const en = fpEff(f, /^energy per tick/i), eng = fpEff(f, /engineers/i), memo = {};
+            const step = (E) => { if (E in memo) return memo[E]; let c = fpLevelCost(f, E + 1); if (c != null) {
+                    const dE = en ? fpEffAt(en, E + 1) - fpEffAt(en, E) : 0; if (dE > 0) c = eu ? c + dE * eu.per : null;
+                    const dG = eng ? fpEffAt(eng, E + 1) - fpEffAt(eng, E) : 0; if (c != null && dG > 0 && engP != null) c += dG * engP; }
+                return (memo[E] = c == null ? Infinity : c); };
+            out.push({ label: `${d.name} (${pn})`, L0, facility: true, step, gain: (E) => (gainAt(E) ?? 0) - (gainAt(L0) ?? 0), hasGain: true });
+        });
+        if (engP == null) notes.push('Engineers have no market price, so facility engineers are not counted as a cost (scan Market)');
+        return out;
+    }
+    function renderForwardPlan(opts, cap, notes) {
+        const out = document.getElementById('sa-fp-result'); if (!out) return;
+        [['sa-fp-days', 'sa-fp-days'], ['sa-fp-batch', 'sa-fp-batch']].forEach(([id, k]) => { const el = document.getElementById(id); if (el && !el.dataset.wired) { el.dataset.wired = '1'; el.value = GM_getValue(k, ''); el.addEventListener('change', () => GM_setValue(k, el.value)); } });
+        let vp = null; try { vp = voPlan(); } catch (e) {}
+        const tv = vp && !vp.error && vp.turns > 0 ? vp.week / 7 / vp.turns : 0, tpd = empireTpd() || (vp && vp.turns) || 0;
+        let base = 0; planetIds().forEach(id => { try { const m = cgModel(id); const pd = m && m.res ? m.res.passiveDay : null; if (pd > 0) base += pd; } catch (e) {} });
+        if (!(tpd > 0)) { out.textContent = 'Needs your turns per day: scan the Tick Generator (Facilities) or fill the Value Optimizer.'; return; }
+        const H = Math.max(0.1, parseNumber(GM_getValue('sa-fp-days', '')) || 30), T = Math.max(1, Math.round(tpd * H));
+        const fnotes = [], all = [...opts.filter(o => o.hasGain !== false && o.gain), ...planetIds().flatMap(id => fpFacOptions(id, fnotes))];
+        const market = getMarket(), buy = n => { const m = (market?.resources || []).find(r => r.name.toLowerCase() === n.toLowerCase()); return m ? m.buyPrice : null; };
+        const stepCost = (o, E) => { if (o.step) return o.step(E); const a = o.cum(E), b = o.cum(E + 1); if (!isFinite(b.credits)) return Infinity;
+            let c = b.credits - a.credits; for (const n of Object.keys(b.mats || {})) { const q = (b.mats[n] || 0) - ((a.mats || {})[n] || 0); if (q > 0) { const p = buy(n); if (p == null) return Infinity; c += q * p; } }
+            if (o.trainCost) c += o.trainCost(E + 1) - o.trainCost(E); return c; };
+        const memo = all.map(() => ({})), at = (i, E) => { const m = memo[i]; if (!(E in m)) m[E] = { c: stepCost(all[i], E), g: all[i].gain(E + 1) - all[i].gain(E) }; return m[E]; };
+        const t0 = Date.now(); let cut = false;
+        const run = (B, keep) => {
+            const lv = all.map(o => o.L0), rows = []; let credits = cap.available, inc = 0, spent = 0, left = T, t = 0;
+            while (left > 0 && !cut) { const b = Math.min(B, left); left -= b; const dt = b / tpd; t += dt; credits += (base + inc) * dt + b * tv;
+                const rem = H - t, got = {};
+                for (let k = 0; k < 300; k++) { if (Date.now() - t0 > 6000) { cut = true; break; }
+                    let best = -1, br = 1, bc = 0; all.forEach((o, i) => { const x = at(i, lv[i]); if (!(x.c > 0) || x.c > credits || !(x.g > 0)) return; const r = x.g * rem / x.c; if (r > br) { br = r; best = i; bc = x.c; } });
+                    if (best < 0) break; inc += at(best, lv[best]).g; credits -= bc; spent += bc;
+                    if (keep) { const key = all[best].label; if (!got[key]) got[key] = [lv[best], 0, 0]; got[key][1] = lv[best] + 1; got[key][2] += bc; } lv[best]++; }
+                if (keep) Object.entries(got).forEach(([n, [a, e, c]]) => rows.push({ t, n, a, e, c, inc })); }
+            return { inc, spent, credits, rows };
+        };
+        const typed = Math.round(parseNumber(GM_getValue('sa-fp-batch', '')) || 0), minB = Math.max(1, Math.ceil(T / 300));
+        const sizes = typed > 0 ? [Math.max(typed, minB)] : [...new Set([10, 25, 50, 100, 250, 1000, minB].map(b => Math.max(b, minB)))].sort((a, b) => a - b);
+        const tries = sizes.map(B => ({ B, r: run(B, false) })).filter(x => x.r); const bestB = tries.reduce((x, y) => y.r.inc > x.r.inc ? y : x, tries[0]);
+        const plan = run(bestB.B, true);
+        const f = v => v == null ? '—' : escapeHtml(ffExact(v)), when = t => t < 1 / 24 ? 'now' : t < 1 ? '+' + Math.round(t * 24) + ' h' : '+' + (t < 10 ? t.toFixed(1) : Math.round(t)) + ' d';
+        const L = [];
+        L.push(`<table class="sa-unit-table sa-stmt"><tbody>
+            <tr><td>Income a day now</td><td class="sa-num">${f(base + tpd * tv)}</td></tr>
+            <tr><td>Income a day after ${H} days</td><td class="sa-num">${f(base + tpd * tv + plan.inc)} (+${f(plan.inc)})</td></tr>
+            <tr><td>Spent on upgrades</td><td class="sa-num">${f(plan.spent)}</td></tr>
+            <tr><td>Turns per batch</td><td class="sa-num">${bestB.B.toLocaleString()}${typed > 0 ? ' (typed)' : ' (best of ' + sizes.length + ')'}</td></tr></tbody></table>`);
+        if (tries.length > 1) L.push(`<div class="sa-slot-meta">Batch sizes tried: ${tries.map(x => `${x.B.toLocaleString()} → +${f(x.r.inc)}/day`).join(' · ')}</div>`);
+        if (cut) L.push('<div class="sa-slot-meta sa-warn">Stopped after 6 seconds, so the plan is partial: try fewer days or bigger batches.</div>');
+        if (!plan.rows.length) L.push(`<div class="sa-empty">Nothing pays for itself within ${H} days.</div>`);
+        else L.push(`<div style="overflow-x:auto"><table class="sa-unit-table"><thead><tr><th>When</th><th>Buy</th><th>Levels</th><th class="sa-num">Cost</th><th class="sa-num">Income/day after</th></tr></thead><tbody>${
+            plan.rows.slice(0, 80).map(r => `<tr><td>${when(r.t)}</td><td>${escapeHtml(r.n)}</td><td>${r.a} → ${r.e}</td><td class="sa-num">${f(r.c)}</td><td class="sa-num">${f(base + tpd * tv + r.inc)}</td></tr>`).join('')}</tbody></table></div>${plan.rows.length > 80 ? `<div class="sa-slot-meta">… and ${plan.rows.length - 80} more buys.</div>` : ''}`);
+        // Energy storage: how far each storage facility beats SSB per EU (research planet)
+        let sw = []; try { sw = fpStorageWorth(rcContext().slot); } catch (e) {}
+        if (sw.length) L.push(`<div class="sa-label" style="margin:8px 0 4px">Energy storage on ${escapeHtml(shortName(rcContext().slot))} (research planet)</div><div class="sa-slot-meta">${
+            sw.map(x => x.note ? `${escapeHtml(x.n)}: ${escapeHtml(x.note)}` : x.upTo > x.L0 ? `${escapeHtml(x.n)}: worth it from level ${x.L0} up to ${x.upTo} (cheaper per EU than SSB at ${f(x.perSSBEU)} per EU)` : `${escapeHtml(x.n)}: not worth it, SSB is cheaper per EU`).join('<br>')}<br>Research levels that need more storage use the cheapest mix of these and SSB.</div>`);
+        const n2 = [...new Set(fnotes)];
+        L.push(`<div style="font-size:10px; color:var(--muted); margin-top:6px">Income counts Credit Gen on every planet (${f(base)}/day) and every turn printed at ${f(tv)} (${f(tpd)} turns a day); a tick is one minute.
+            Options: areas (with training), Tick Generator, Income Facility, research and ${all.filter(o => o.facility).length} facility options from the verified formulas.
+            Facility levels pay for their engineers (market price) and their energy (cheapest producer on that planet), and earn what they make minus upkeep.
+            Not valued: Giga Factory (factory output has no credit value yet), Gap Generator, Defense Dome, Widow Mine Charger, Carbon Absorbers, energy producers (bought only through the energy they supply).${n2.length ? '<br>' + n2.map(escapeHtml).join('<br>') : ''}</div>`);
+        out.style.whiteSpace = 'normal'; out.innerHTML = L.join('');
     }
 
     // ---------- Timeline (since v4.2.64) ----------
