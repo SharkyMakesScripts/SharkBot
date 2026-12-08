@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.8.1
+// @version      4.8.2
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.8.1';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.8.2';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -10571,20 +10571,49 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const f = fpFormula(d.name), L0 = fpFacLevel(slot, d.re); if (!f || L0 == null) return;
             const enU = fpEff(f, /^energy per tick/i);
             // profit = what it makes − its upkeep − the upkeep of the producers that power it (energy need per tick, since v4.8.1)
-            const gainAt = (L) => { const v = d.value(f, L); return v == null ? null : v - fpUpkeepDay(f, L) - (enU && eu ? fpEffAt(enU, L) * eu.upkeep : 0); };
+            const gainAt = (L) => { const v = d.value(f, L); return v == null ? null : v - fpUpkeepDay(f, L); };   // energy is handled by the plan (since v4.8.2)
             if (gainAt(L0 + 1) == null) { notes.push(`${d.name} (${pn}): not valued, a price or input is missing`); return; }
             const en = fpEff(f, /^energy per tick/i), eng = fpEff(f, /engineers/i), memo = {};
             const step = (E) => { if (E in memo) return memo[E]; let c = fpLevelCost(f, E + 1); if (c != null) {
-                    const dE = en ? fpEffAt(en, E + 1) - fpEffAt(en, E) : 0; if (dE > 0) c = eu ? c + dE * eu.per : null;
                     const dG = eng ? fpEffAt(eng, E + 1) - fpEffAt(eng, E) : 0; if (c != null && dG > 0) { const tr = fpTrain(slot, dG, 'docs'); if (tr) c += tr.credits; else noTrain = true; } }
                 return (memo[E] = c == null ? Infinity : c); };
-            out.push({ label: `${d.name} (${pn})`, L0, facility: true, step, gain: (E) => (gainAt(E) ?? 0) - (gainAt(L0) ?? 0), hasGain: true });
+            out.push({ label: `${d.name} (${pn})`, L0, slot, enF: en, facility: true, step, gain: (E) => (gainAt(E) ?? 0) - (gainAt(L0) ?? 0), hasGain: true });
         });
         if (!((trPerTurn(slot) || {}).docs > 0)) noTrain = true;
         if (noTrain) notes.push(`${pn}: engineers' training isn't counted, fill the Training calculator (Barracks level)`);
         return out;
     }
     var fpCache = null;
+    // Energy on a planet (since v4.8.2): spare ⚡/tick = what its producers make (formulas at their scanned levels) − what every
+    // facility there uses (scanned maintenance). A buy that needs more than the spare buys producer levels first, the cheapest per ⚡
+    // (upgrade + training their engineers, plus 30 days of their upkeep) and those levels are part of that buy's cost and listed.
+    function fpEnergyState(slot) {
+        const items = (getFSlot(slot)?.items || []).filter(i => i.kind !== 'area'), lv = {};
+        let made = 0, used = 0;
+        items.forEach(i => { if (i.maint && i.maint.energy > 0) used += i.maint.energy; });
+        FP_PRODUCERS.forEach(([n, re]) => { const f = fpFormula(n), L = fpFacLevel(slot, re); if (!f || L == null) return; lv[n] = L;
+            const e = fpEff(f, /^effect/i), use = fpEff(f, /^energy per tick/i); if (e) made += fpEffAt(e, L) - (use ? fpEffAt(use, L) : 0); });
+        return { spare: made - used, lv, made, used };
+    }
+    function fpProducerNext(slot, st) {
+        let best = null;
+        FP_PRODUCERS.forEach(([n]) => { if (st.lv[n] == null) return; const f = fpFormula(n), L = st.lv[n];
+            const e = fpEff(f, /^effect/i), use = fpEff(f, /^energy per tick/i), c = fpLevelCost(f, L + 1); if (!e || c == null) return;
+            const de = fpEffAt(e, L + 1) - fpEffAt(e, L) - (use ? fpEffAt(use, L + 1) - fpEffAt(use, L) : 0); if (!(de > 0)) return;
+            const eng = fpEff(f, /engineers/i), tr = eng ? fpTrain(slot, fpEffAt(eng, L + 1) - fpEffAt(eng, L), 'docs') : { credits: 0 };
+            const cost = c + (tr ? tr.credits : 0), up = fpUpkeepDay(f, L + 1) - fpUpkeepDay(f, L);
+            if (!best || (cost + up * 30) / de < (best.cost + best.up * 30) / best.de) best = { n, L, cost, up, de }; });
+        return best;
+    }
+    // What covering `need` ⚡ costs on a planet: { cost, up (upkeep a day), buys }; commit = really advance the producers
+    function fpCoverEnergy(slot, st, need, commit) {
+        if (!(need > 0)) return { cost: 0, up: 0, buys: [] };
+        const lv = Object.assign({}, st.lv), tmp = { lv }; let cost = 0, up = 0, got = 0; const buys = {};
+        for (let g = 0; got < need && g < 2000; g++) { const p = fpProducerNext(slot, tmp); if (!p) return { cost: Infinity, up: 0, buys: [] };
+            cost += p.cost; up += p.up; got += p.de; buys[p.n] = buys[p.n] || [lv[p.n], lv[p.n]]; lv[p.n]++; buys[p.n][1] = lv[p.n]; }
+        if (commit) st.lv = lv;
+        return { cost, up, got, buys: Object.entries(buys).map(([n, [a, e]]) => ({ n, a, e })) };
+    }
     function renderForwardPlan(opts, cap, notes, out) {
         if (!out) return;
         let vp = null; try { vp = voPlan(); } catch (e) {}
@@ -10598,6 +10627,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         // No pay-back limit unless one is typed; every level that adds profit is fair game, the most profit per credit first.
         const H = Infinity;
         const fnotes = [], all = [...opts.filter(o => o.hasGain !== false && o.gain), ...planetIds().flatMap(id => fpFacOptions(id, fnotes))];
+        all.forEach(o => { if (o.enF || !o.slot) return; const nm = /tick\s*generator/i.test(o.label) ? 'Tick Generator' : /income\s*facility/i.test(o.label) ? 'Income Facility' : null;
+            const f = nm && fpFormula(nm); if (f) o.enF = fpEff(f, /^energy per tick/i); });
         const market = getMarket(), buy = n => { const m = (market?.resources || []).find(r => r.name.toLowerCase() === n.toLowerCase()); return m ? m.buyPrice : null; };
         const stepCost = (o, E) => { if (o.step) return o.step(E); const a = o.cum(E), b = o.cum(E + 1); if (!isFinite(b.credits)) return Infinity;
             let c = b.credits - a.credits; for (const n of Object.keys(b.mats || {})) { const q = (b.mats[n] || 0) - ((a.mats || {})[n] || 0); if (q > 0) { const p = buy(n); if (p == null) return Infinity; c += q * p; } }
@@ -10608,9 +10639,20 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const inc0 = base + tpd * tv;
         const run = (B, keep) => {
             const lv = all.map(o => o.L0), rows = []; let credits = cap.available, inc = 0, spent = 0, left = T, t = 0, made = 0;
+            const est = {}, es = (slot) => est[slot] || (est[slot] = fpEnergyState(slot));
+            const extra = (o, E) => { if (!o.enF || !o.slot) return null; const dE = fpEffAt(o.enF, E + 1) - fpEffAt(o.enF, E); if (!(dE > 0)) return null;
+                const st = es(o.slot); return { dE, st, cov: fpCoverEnergy(o.slot, st, dE - Math.max(0, st.spare), false) }; };
             const buyAll = (got) => { for (let k = 0; k < 300; k++) { if (Date.now() - t0 > 6000) { cut = true; break; }
-                    let best = -1, br = 1 / H, bc = 0; all.forEach((o, i) => { const x = at(i, lv[i]); if (!(x.c > 0) || x.c > credits || !(x.g > 0)) return; const r = x.g / x.c; if (r > br) { br = r; best = i; bc = x.c; } });
-                    if (best < 0) break; inc += at(best, lv[best]).g; credits -= bc; spent += bc;
+                    let best = -1, br = 1 / H, bc = 0, bx = null;
+                    all.forEach((o, i) => { const x = at(i, lv[i]); if (!(x.c > 0) || x.c > credits || !(x.g > 0)) return;
+                        const ex = extra(o, lv[i]), c = x.c + (ex ? ex.cov.cost : 0), g = x.g - (ex ? ex.cov.up : 0);
+                        if (!(c <= credits) || !(g > 0)) return; const r = g / c; if (r > br) { br = r; best = i; bc = c; bx = ex; } });
+                    if (best < 0) break;
+                    if (bx) { const S = bx.st.spare, need = bx.dE - Math.max(0, S); let gotE = 0;
+                        if (need > 0) { const cov = fpCoverEnergy(all[best].slot, bx.st, need, true); gotE = cov.got || 0; inc -= cov.up;
+                            if (keep) cov.buys.forEach(b => { const key = `${b.n} (${shortName(all[best].slot)}) for energy`; if (!got[key]) got[key] = [b.a, 0, null]; got[key][1] = b.e; }); }
+                        bx.st.spare = S + gotE - bx.dE; }
+                    inc += at(best, lv[best]).g; credits -= bc; spent += bc;
                     if (keep) { const key = all[best].label; if (!got[key]) got[key] = [lv[best], 0, 0]; got[key][1] = lv[best] + 1; got[key][2] += bc; } lv[best]++; } };
             { const got = {}; buyAll(got); if (keep) Object.entries(got).forEach(([n, [a, e, c]]) => rows.push({ t: 0, n, a, e, c, inc })); }
             while (left > 0 && !cut) { const b = Math.min(B, left); left -= b; t++; const v = b * tv * (inc0 > 0 ? (inc0 + inc) / inc0 : 1); credits += v; made += v;
@@ -10631,6 +10673,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             <tr><td>Credits to spend</td><td class="sa-num">${f(plan.spent)} <span style="color:var(--muted)">(${f(cap.available)} on hand + ${f(plan.made)} from turns)</span></td></tr></tbody></table>`);
         if (T === 0 && turnsNow == null && typedT == null) L.push('<div class="sa-slot-meta sa-warn">Your turns weren\'t found: open any game page so the top bar is read, or type Turns to spend.</div>');
         if (cut) L.push('<div class="sa-slot-meta sa-warn">Stopped after 3 seconds, so this is partial: type fewer turns.</div>');
+        L.push('<div class="sa-slot-meta">Rows ending "for energy" are producer levels a buy needed; their cost is in that buy\'s cost.</div>');
         if (!plan.rows.length) L.push('<div class="sa-empty">Nothing adds profit with what you have now.</div>');
         else L.push(`<div style="overflow-x:auto"><table class="sa-unit-table"><thead><tr><th>When</th><th>Buy</th><th>Levels</th><th class="sa-num">Cost</th></tr></thead><tbody>${
             plan.rows.slice(0, 80).map(r => `<tr><td>${when(r.t)}</td><td>${escapeHtml(r.n)}</td><td>${r.a} → ${r.e}</td><td class="sa-num">${f(r.c)}</td></tr>`).join('')}</tbody></table></div>${plan.rows.length > 80 ? `<div class="sa-slot-meta">… and ${plan.rows.length - 80} more buys.</div>` : ''}`);
