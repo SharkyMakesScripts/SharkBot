@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.6.1
+// @version      4.7.0
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.6.1';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.7.0';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -1210,7 +1210,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                     <div class="sa-label">Forward plan: what to buy and when</div>
                     <div class="sa-form">
                         <label title="Turns to spend. Empty = the turns you have now (top bar)">Turns to spend <input type="text" id="sa-fp-turns" placeholder="now" /></label>
-                        <label title="A level is only bought if it earns its cost back within this many days">Pay back within (days) <input type="text" id="sa-fp-days" placeholder="30" /></label>
+                        <label title="A level is only bought if it earns its cost back within this many days">Pay back within (days) <input type="text" id="sa-fp-days" placeholder="no limit" /></label>
                         <label title="Turns spent per batch. Empty = SharkBot tries several sizes and uses the best">Turns per batch <input type="text" id="sa-fp-batch" placeholder="best" /></label>
                     </div>
                     <div class="sa-recommend" id="sa-fp-result">—</div>
@@ -10584,7 +10584,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         let turnsNow = null, tAt = 0; planetIds().forEach(id => { const inv = GM_getValue('sa-inv-' + id, null); const it = (inv?.items || []).find(x => /^turns?$/i.test(cleanName(x.name || '')));
             if (it && new Date(inv.savedAt || 0).getTime() >= tAt) { tAt = new Date(inv.savedAt || 0).getTime(); turnsNow = it.count ?? it.value ?? it.amount ?? null; } });
         const typedT = parseNumber(GM_getValue('sa-fp-turns', '')), T = Math.max(0, Math.round(typedT ?? turnsNow ?? 0));
-        const H = Math.max(0.1, parseNumber(GM_getValue('sa-fp-days', '')) || 30);
+        // One goal (since v4.7.0): the most increased profit a day from your credits (and what they're worth) and turns together.
+        // No pay-back limit unless one is typed; every level that adds profit is fair game, the most profit per credit first.
+        const Hn = parseNumber(GM_getValue('sa-fp-days', '')), H = Hn > 0 ? Hn : Infinity;
         const fnotes = [], all = [...opts.filter(o => o.hasGain !== false && o.gain), ...planetIds().flatMap(id => fpFacOptions(id, fnotes))];
         const market = getMarket(), buy = n => { const m = (market?.resources || []).find(r => r.name.toLowerCase() === n.toLowerCase()); return m ? m.buyPrice : null; };
         const stepCost = (o, E) => { if (o.step) return o.step(E); const a = o.cum(E), b = o.cum(E + 1); if (!isFinite(b.credits)) return Infinity;
@@ -10612,24 +10614,25 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const plan = run(bestB.B, true);
         const f = v => v == null ? '—' : escapeHtml(ffExact(v)), when = t => t === 0 ? 'now' : 'batch ' + t;
         const L = [];
-        L.push(`<table class="sa-unit-table sa-stmt"><tbody>
+        L.push(`<div style="font-size:15px; margin:2px 0 6px"><b>Increased profit a day: <span class="sa-diff-pos">+${f(plan.inc)}</span></b></div>
+            <table class="sa-unit-table sa-stmt"><tbody>
             <tr><td>Turns spent</td><td class="sa-num">${T.toLocaleString()}${typedT != null ? ' (typed)' : turnsNow != null ? ' (you have now)' : ''}</td></tr>
             <tr><td>Credits on hand + those turns printed</td><td class="sa-num">${f(cap.available)} + ${f(plan.made)}</td></tr>
             <tr><td>Spent on upgrades</td><td class="sa-num">${f(plan.spent)}</td></tr>
-            <tr><td>Income a day now → after</td><td class="sa-num">${f(base + tpd * tv)} → ${f(base + tpd * tv + plan.inc)} (+${f(plan.inc)})</td></tr>
+            <tr><td>Profit a day now → after</td><td class="sa-num">${f(base + tpd * tv)} → ${f(base + tpd * tv + plan.inc)}</td></tr>
             <tr><td>Turns per batch</td><td class="sa-num">${bestB.B.toLocaleString()}${typed > 0 ? ' (typed)' : ' (best of ' + sizes.length + ')'}</td></tr></tbody></table>`);
         if (tries.length > 1) L.push(`<div class="sa-slot-meta">Batch sizes tried: ${tries.map(x => `${x.B.toLocaleString()} → +${f(x.r.inc)}/day`).join(' · ')}</div>`);
         if (cut) L.push('<div class="sa-slot-meta sa-warn">Stopped after 6 seconds, so the plan is partial: try fewer days or bigger batches.</div>');
         if (T === 0 && turnsNow == null && typedT == null) L.push('<div class="sa-slot-meta sa-warn">Your turns weren\'t found: open any game page so the top bar is read, or type Turns to spend.</div>');
-        if (!plan.rows.length) L.push(`<div class="sa-empty">Nothing pays for itself within ${H} days with what you have now.</div>`);
-        else L.push(`<div style="overflow-x:auto"><table class="sa-unit-table"><thead><tr><th>When</th><th>Buy</th><th>Levels</th><th class="sa-num">Cost</th><th class="sa-num">Income/day after</th></tr></thead><tbody>${
+        if (!plan.rows.length) L.push(`<div class="sa-empty">Nothing adds profit${isFinite(H) ? ` within a ${H}-day pay back` : ''} with what you have now.</div>`);
+        else L.push(`<div style="overflow-x:auto"><table class="sa-unit-table"><thead><tr><th>When</th><th>Buy</th><th>Levels</th><th class="sa-num">Cost</th><th class="sa-num">Profit/day after</th></tr></thead><tbody>${
             plan.rows.slice(0, 80).map(r => `<tr><td>${when(r.t)}</td><td>${escapeHtml(r.n)}</td><td>${r.a} → ${r.e}</td><td class="sa-num">${f(r.c)}</td><td class="sa-num">${f(base + tpd * tv + r.inc)}</td></tr>`).join('')}</tbody></table></div>${plan.rows.length > 80 ? `<div class="sa-slot-meta">… and ${plan.rows.length - 80} more buys.</div>` : ''}`);
         // Energy storage: how far each storage facility beats SSB per EU (research planet)
         let sw = []; try { sw = fpStorageWorth(rcContext().slot); } catch (e) {}
         if (sw.length) L.push(`<div class="sa-label" style="margin:8px 0 4px">Energy storage on ${escapeHtml(shortName(rcContext().slot))} (research planet)</div><div class="sa-slot-meta">${
             sw.map(x => x.note ? `${escapeHtml(x.n)}: ${escapeHtml(x.note)}` : x.upTo > x.L0 ? `${escapeHtml(x.n)}: worth it from level ${x.L0} up to ${x.upTo} (cheaper per EU than SSB at ${f(x.perSSBEU)} per EU)` : `${escapeHtml(x.n)}: not worth it, SSB is cheaper per EU`).join('<br>')}<br>Research levels that need more storage use the cheapest mix of these and SSB.</div>`);
         const n2 = [...new Set(fnotes)];
-        L.push(`<div style="font-size:10px; color:var(--muted); margin-top:6px">Only what you have now is spent: Capital and your turns, printed at ${f(tv)} each, rising as upgrades raise your income. A level is bought only if it pays back within ${H} days; a tick is one minute.
+        L.push(`<div style="font-size:10px; color:var(--muted); margin-top:6px">Only what you have now is spent: Capital and your turns, printed at ${f(tv)} each, rising as upgrades raise your income. Goal: the most increased profit a day (income minus upkeep), most profit per credit first${isFinite(H) ? `, only levels that pay back within ${H} days` : ''}; a tick is one minute.
             Options: areas (with training), Tick Generator, Income Facility, research and ${all.filter(o => o.facility).length} facility options from the verified formulas.
             Facility levels pay for their engineers (market price) and their energy (cheapest producer on that planet), and earn what they make minus upkeep.
             Not valued: Giga Factory (factory output has no credit value yet), Gap Generator, Defense Dome, Widow Mine Charger, Carbon Absorbers, energy producers (bought only through the energy they supply).${n2.length ? '<br>' + n2.map(escapeHtml).join('<br>') : ''}</div>`);
