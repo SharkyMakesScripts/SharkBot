@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.7.0
+// @version      4.8.0
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.7.0';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.8.0';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -1185,9 +1185,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             <div class="sa-pane" data-pane="optimizer">
                 <div class="sa-section">
                     <div class="sa-label">Best spend (all planets)</div>
+                    <div class="sa-form"><label title="Turns to spend with your credits. Empty = all the turns you have now (top bar)">Turns to spend</label><input type="text" id="sa-fp-turns" placeholder="all" /><span></span></div>
                     <div style="font-size:10px; color:var(--muted)">
-                        Splits all your capital (credits, bank, sellable resources) between Area upgrades and
-                        the Tick Generator (on whichever planet has one), putting each slice where it adds the most credits per day.
+                        Your turns and credits (with what your resources are worth) together, spent where they add the most profit a day.
                     </div>
                 </div>
                 <div class="sa-section sa-bd-bar"></div>
@@ -1203,17 +1203,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                     </div>
                 </div>
                 <div class="sa-section">
-                    <div class="sa-label">Plan</div>
+                    <div class="sa-label">Recommended spend</div>
                     <div class="sa-recommend" id="sa-opt-result">—</div>
-                </div>
-                <div class="sa-section">
-                    <div class="sa-label">Forward plan: what to buy and when</div>
-                    <div class="sa-form">
-                        <label title="Turns to spend. Empty = the turns you have now (top bar)">Turns to spend <input type="text" id="sa-fp-turns" placeholder="now" /></label>
-                        <label title="A level is only bought if it earns its cost back within this many days">Pay back within (days) <input type="text" id="sa-fp-days" placeholder="no limit" /></label>
-                        <label title="Turns spent per batch. Empty = SharkBot tries several sizes and uses the best">Turns per batch <input type="text" id="sa-fp-batch" placeholder="best" /></label>
-                    </div>
-                    <div class="sa-recommend" id="sa-fp-result">—</div>
                 </div>
             </div>
             <div class="sa-pane" data-pane="missions">
@@ -4523,12 +4514,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const P = x.productivity / 100, W = x.mineWorkers + x.mineSlaves, dig = 1 + 0.05 * x.digging;
         const pc = (k) => 1 + (x[k] || 0) / 100, w = (k) => (x[k] == null ? 100 : x[k]) / 100, lv = (k) => x[k] || 0;
         const furn = w('furnWork') * Math.pow(lv('furnace'), 1.2);
-        const coal = 0.01 * Math.pow(W, 0.42) * dig * P * pc('cCoalW')
-                   + Math.round(2 * w('cutWork') * Math.pow(lv('cutters'), 1.2)) - 1.2 * Math.ceil(w('cpWork') * Math.pow(lv('coalPower'), 1.1)) - Math.round(5 * furn);
-        const iron = 0.01 * Math.pow(W, 0.4) * dig * P * pc('cIronW')
-                   + 0.3 * Math.round(2 * w('ironWork') * Math.pow(x.ironMines, 1.2)) * (1 + 0.05 * x.ironMining) * pc('cIronM') + (x.ironPT || 0) - Math.round(2 * furn);
-        const gold = 0.01 * Math.pow(W, 0.32) * dig * pc('cGoldM') * pc('cGoldW') * P
-                   + 0.3 * Math.round(w('goldWork') * Math.pow(x.goldMines, 1.2)) * (1 + 0.05 * x.goldMining) + (x.goldPT || 0);
+        // The game never makes less than 3 coal, 2 iron and 1 gold (since v4.7.1): the total made (workers + facilities) is raised to
+        // that minimum, then what Coal Power and the Blast Furnace use is taken off
+        const coal = Math.max(3, 0.01 * Math.pow(W, 0.42) * dig * P * pc('cCoalW') + Math.round(2 * w('cutWork') * Math.pow(lv('cutters'), 1.2)))
+                   - 1.2 * Math.ceil(w('cpWork') * Math.pow(lv('coalPower'), 1.1)) - Math.round(5 * furn);
+        const iron = Math.max(2, 0.01 * Math.pow(W, 0.4) * dig * P * pc('cIronW')
+                   + 0.3 * Math.round(2 * w('ironWork') * Math.pow(x.ironMines, 1.2)) * (1 + 0.05 * x.ironMining) * pc('cIronM') + (x.ironPT || 0)) - Math.round(2 * furn);
+        const gold = Math.max(1, 0.01 * Math.pow(W, 0.32) * dig * pc('cGoldM') * pc('cGoldW') * P
+                   + 0.3 * Math.round(w('goldWork') * Math.pow(x.goldMines, 1.2)) * (1 + 0.05 * x.goldMining) + (x.goldPT || 0));
         return { Coal: coal, Iron: iron, Gold: gold, Steel: Math.floor(3 * furn) };
     }
     // Resources are also made every tick for free (1,440 a day), as well as with each turn spent (Sean's sheet)
@@ -10481,13 +10474,15 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             (Training: Soldiers &amp; workers per turn), valued at the Value Optimizer average turn. <b>Instant</b> = credits and materials spent now;
             <b>future</b> = those training turns, paid over the days it takes with all your turns. Income grows as workers are trained, so
             break-even counts that ramp; slices are ranked the same way.</div>`);
+        // Only the recommended turn and credit spend is shown (since v4.8.0); worked out just after the page draws, and reused while
+        // nothing it depends on has changed
         out.style.whiteSpace = 'normal';
-        out.innerHTML = H.join('');
-        // The forward plan is heavy, so it only runs when its button is clicked (since v4.6.0)
-        const fpo = document.getElementById('sa-fp-result');
-        if (fpo && !fpo.dataset.ran) { fpo.style.whiteSpace = 'normal'; fpo.innerHTML = '<button class="sa-btn" id="sa-fp-run">Work out forward plan</button>';
-            fpo.querySelector('#sa-fp-run').addEventListener('click', () => { fpo.dataset.ran = '1'; fpo.textContent = 'Working…';
-                setTimeout(() => { try { renderForwardPlan(opts, cap, notes); } catch (e) { fpo.textContent = 'Forward plan failed: ' + e.message; } fpo.dataset.ran = ''; }, 30); }); }
+        const ti = document.getElementById('sa-fp-turns');
+        if (ti && !ti.dataset.wired) { ti.dataset.wired = '1'; ti.value = GM_getValue('sa-fp-turns', ''); ti.addEventListener('change', () => { GM_setValue('sa-fp-turns', ti.value); fpCache = null; renderOptimizer(); }); }
+        const key = JSON.stringify([cap.available, GM_getValue('sa-fp-turns', ''), opts.map(o => o.label + ':' + o.L0)]);
+        if (fpCache && fpCache.key === key && Date.now() - fpCache.at < 120000) { out.innerHTML = fpCache.html; return; }
+        out.textContent = 'Working…';
+        setTimeout(() => { try { renderForwardPlan(opts, cap, notes, out); fpCache = { key, at: Date.now(), html: out.innerHTML }; } catch (e) { out.textContent = 'Best Spend failed: ' + e.message; } }, 30);
     }
 
 
@@ -10574,9 +10569,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         if (engP == null) notes.push('Engineers have no market price, so facility engineers are not counted as a cost (scan Market)');
         return out;
     }
-    function renderForwardPlan(opts, cap, notes) {
-        const out = document.getElementById('sa-fp-result'); if (!out) return;
-        [['sa-fp-days', 'sa-fp-days'], ['sa-fp-batch', 'sa-fp-batch'], ['sa-fp-turns', 'sa-fp-turns']].forEach(([id, k]) => { const el = document.getElementById(id); if (el && !el.dataset.wired) { el.dataset.wired = '1'; el.value = GM_getValue(k, ''); el.addEventListener('change', () => GM_setValue(k, el.value)); } });
+    var fpCache = null;
+    function renderForwardPlan(opts, cap, notes, out) {
+        if (!out) return;
         let vp = null; try { vp = voPlan(); } catch (e) {}
         const tv = vp && !vp.error && vp.turns > 0 ? vp.week / 7 / vp.turns : 0, tpd = empireTpd() || (vp && vp.turns) || 0;
         let base = 0; planetIds().forEach(id => { try { const m = cgModel(id); const pd = m && m.res ? m.res.passiveDay : null; if (pd > 0) base += pd; } catch (e) {} });
@@ -10586,14 +10581,14 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const typedT = parseNumber(GM_getValue('sa-fp-turns', '')), T = Math.max(0, Math.round(typedT ?? turnsNow ?? 0));
         // One goal (since v4.7.0): the most increased profit a day from your credits (and what they're worth) and turns together.
         // No pay-back limit unless one is typed; every level that adds profit is fair game, the most profit per credit first.
-        const Hn = parseNumber(GM_getValue('sa-fp-days', '')), H = Hn > 0 ? Hn : Infinity;
+        const H = Infinity;
         const fnotes = [], all = [...opts.filter(o => o.hasGain !== false && o.gain), ...planetIds().flatMap(id => fpFacOptions(id, fnotes))];
         const market = getMarket(), buy = n => { const m = (market?.resources || []).find(r => r.name.toLowerCase() === n.toLowerCase()); return m ? m.buyPrice : null; };
         const stepCost = (o, E) => { if (o.step) return o.step(E); const a = o.cum(E), b = o.cum(E + 1); if (!isFinite(b.credits)) return Infinity;
             let c = b.credits - a.credits; for (const n of Object.keys(b.mats || {})) { const q = (b.mats[n] || 0) - ((a.mats || {})[n] || 0); if (q > 0) { const p = buy(n); if (p == null) return Infinity; c += q * p; } }
             if (o.trainCost) c += o.trainCost(E + 1) - o.trainCost(E); return c; };
         const memo = all.map(() => ({})), at = (i, E) => { const m = memo[i]; if (!(E in m)) m[E] = { c: stepCost(all[i], E), g: all[i].gain(E + 1) - all[i].gain(E) }; return m[E]; };
-        const t0 = Date.now(); let cut = false;
+        const t0 = Date.now() - 3000; let cut = false;   // runs by itself, so at most 3 s
         // A turn's value grows with your income: each upgrade bought raises what the next batch's turns print
         const inc0 = base + tpd * tv;
         const run = (B, keep) => {
@@ -10608,34 +10603,24 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
                 if (keep) Object.entries(got).forEach(([n, [a, e, c]]) => rows.push({ t, n, a, e, c, inc })); }
             return { inc, spent, credits, rows, made };
         };
-        const typed = Math.round(parseNumber(GM_getValue('sa-fp-batch', '')) || 0), minB = Math.max(1, Math.ceil(T / 300));
+        const typed = 0, minB = Math.max(1, Math.ceil(T / 300));
         const sizes = typed > 0 ? [Math.max(typed, minB)] : [...new Set([10, 25, 50, 100, 250, 1000, minB].map(b => Math.max(b, minB)))].sort((a, b) => a - b);
         const tries = sizes.map(B => ({ B, r: run(B, false) })).filter(x => x.r); const bestB = tries.reduce((x, y) => y.r.inc > x.r.inc ? y : x, tries[0]);
         const plan = run(bestB.B, true);
         const f = v => v == null ? '—' : escapeHtml(ffExact(v)), when = t => t === 0 ? 'now' : 'batch ' + t;
         const L = [];
+        const facN = all.filter(o => o.facility).length;
         L.push(`<div style="font-size:15px; margin:2px 0 6px"><b>Increased profit a day: <span class="sa-diff-pos">+${f(plan.inc)}</span></b></div>
             <table class="sa-unit-table sa-stmt"><tbody>
-            <tr><td>Turns spent</td><td class="sa-num">${T.toLocaleString()}${typedT != null ? ' (typed)' : turnsNow != null ? ' (you have now)' : ''}</td></tr>
-            <tr><td>Credits on hand + those turns printed</td><td class="sa-num">${f(cap.available)} + ${f(plan.made)}</td></tr>
-            <tr><td>Spent on upgrades</td><td class="sa-num">${f(plan.spent)}</td></tr>
-            <tr><td>Profit a day now → after</td><td class="sa-num">${f(base + tpd * tv)} → ${f(base + tpd * tv + plan.inc)}</td></tr>
-            <tr><td>Turns per batch</td><td class="sa-num">${bestB.B.toLocaleString()}${typed > 0 ? ' (typed)' : ' (best of ' + sizes.length + ')'}</td></tr></tbody></table>`);
-        if (tries.length > 1) L.push(`<div class="sa-slot-meta">Batch sizes tried: ${tries.map(x => `${x.B.toLocaleString()} → +${f(x.r.inc)}/day`).join(' · ')}</div>`);
-        if (cut) L.push('<div class="sa-slot-meta sa-warn">Stopped after 6 seconds, so the plan is partial: try fewer days or bigger batches.</div>');
+            <tr><td>Turns to spend</td><td class="sa-num">${T.toLocaleString()}${typedT != null ? ' (typed)' : turnsNow != null ? ' (all you have)' : ''}${T ? ` · in batches of ${bestB.B.toLocaleString()}` : ''}</td></tr>
+            <tr><td>Credits to spend</td><td class="sa-num">${f(plan.spent)} <span style="color:var(--muted)">(${f(cap.available)} on hand + ${f(plan.made)} from turns)</span></td></tr></tbody></table>`);
         if (T === 0 && turnsNow == null && typedT == null) L.push('<div class="sa-slot-meta sa-warn">Your turns weren\'t found: open any game page so the top bar is read, or type Turns to spend.</div>');
-        if (!plan.rows.length) L.push(`<div class="sa-empty">Nothing adds profit${isFinite(H) ? ` within a ${H}-day pay back` : ''} with what you have now.</div>`);
-        else L.push(`<div style="overflow-x:auto"><table class="sa-unit-table"><thead><tr><th>When</th><th>Buy</th><th>Levels</th><th class="sa-num">Cost</th><th class="sa-num">Profit/day after</th></tr></thead><tbody>${
-            plan.rows.slice(0, 80).map(r => `<tr><td>${when(r.t)}</td><td>${escapeHtml(r.n)}</td><td>${r.a} → ${r.e}</td><td class="sa-num">${f(r.c)}</td><td class="sa-num">${f(base + tpd * tv + r.inc)}</td></tr>`).join('')}</tbody></table></div>${plan.rows.length > 80 ? `<div class="sa-slot-meta">… and ${plan.rows.length - 80} more buys.</div>` : ''}`);
-        // Energy storage: how far each storage facility beats SSB per EU (research planet)
-        let sw = []; try { sw = fpStorageWorth(rcContext().slot); } catch (e) {}
-        if (sw.length) L.push(`<div class="sa-label" style="margin:8px 0 4px">Energy storage on ${escapeHtml(shortName(rcContext().slot))} (research planet)</div><div class="sa-slot-meta">${
-            sw.map(x => x.note ? `${escapeHtml(x.n)}: ${escapeHtml(x.note)}` : x.upTo > x.L0 ? `${escapeHtml(x.n)}: worth it from level ${x.L0} up to ${x.upTo} (cheaper per EU than SSB at ${f(x.perSSBEU)} per EU)` : `${escapeHtml(x.n)}: not worth it, SSB is cheaper per EU`).join('<br>')}<br>Research levels that need more storage use the cheapest mix of these and SSB.</div>`);
-        const n2 = [...new Set(fnotes)];
-        L.push(`<div style="font-size:10px; color:var(--muted); margin-top:6px">Only what you have now is spent: Capital and your turns, printed at ${f(tv)} each, rising as upgrades raise your income. Goal: the most increased profit a day (income minus upkeep), most profit per credit first${isFinite(H) ? `, only levels that pay back within ${H} days` : ''}; a tick is one minute.
-            Options: areas (with training), Tick Generator, Income Facility, research and ${all.filter(o => o.facility).length} facility options from the verified formulas.
-            Facility levels pay for their engineers (market price) and their energy (cheapest producer on that planet), and earn what they make minus upkeep.
-            Not valued: Giga Factory (factory output has no credit value yet), Gap Generator, Defense Dome, Widow Mine Charger, Carbon Absorbers, energy producers (bought only through the energy they supply).${n2.length ? '<br>' + n2.map(escapeHtml).join('<br>') : ''}</div>`);
+        if (cut) L.push('<div class="sa-slot-meta sa-warn">Stopped after 3 seconds, so this is partial: type fewer turns.</div>');
+        if (!plan.rows.length) L.push('<div class="sa-empty">Nothing adds profit with what you have now.</div>');
+        else L.push(`<div style="overflow-x:auto"><table class="sa-unit-table"><thead><tr><th>When</th><th>Buy</th><th>Levels</th><th class="sa-num">Cost</th></tr></thead><tbody>${
+            plan.rows.slice(0, 80).map(r => `<tr><td>${when(r.t)}</td><td>${escapeHtml(r.n)}</td><td>${r.a} → ${r.e}</td><td class="sa-num">${f(r.c)}</td></tr>`).join('')}</tbody></table></div>${plan.rows.length > 80 ? `<div class="sa-slot-meta">… and ${plan.rows.length - 80} more buys.</div>` : ''}`);
+        const warn = [...new Set([...notes, ...fnotes])];
+        if (warn.length) L.push(`<div class="sa-slot-meta" style="margin-top:6px; color:var(--warn, #e0b050)">${warn.map(escapeHtml).join('<br>')}</div>`);
         out.style.whiteSpace = 'normal'; out.innerHTML = L.join('');
     }
 
