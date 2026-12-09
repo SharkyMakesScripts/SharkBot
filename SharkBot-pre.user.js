@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SharkBot
 // @namespace    https://spacealpha.net/
-// @version      4.11.1
+// @version      4.12.3
 // @description  SharkBot for Space Alpha: saves your planets' units, facilities, inventory, research, bank and market prices, and calculates credit generation and Tick Generator upgrade costs.
 // @author       SharkBot
 // @match        https://spacealpha.net/*
@@ -244,7 +244,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     const PANEL_ID = 'sa-helper-panel';
     const SLOT_IDS = 'ABCDEFGHIJ'.split('');   // up to 10 planets
     // Version comes from the @version header so it's never out of sync
-    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.11.1';
+    const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.12.3';
     // Two copies installed (usually an update pasted in as a new script): since v3.17.1 every copy writes its version on the
     // page before doing anything, so the second copy always sees the first, even if the first has no panel yet or crashed.
     // The second copy stops and shows a large banner at the top of the page naming the older copy to delete.
@@ -4510,17 +4510,19 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // Since v3.37.0 (Sean's resource sheet): mines count their work % (slider) and round like the game; Wood Cutters make coal;
     // Coal Power uses coal; the Blast Furnace uses iron and coal and makes steel
     const RG_RES = ['Coal', 'Iron', 'Gold', 'Steel'];
-    function rgProduction(x) {
+    // noMin: the free per-tick output, which has no minimum (since v4.12.1: only turns spent get at least 3 coal, 2 iron, 1 gold)
+    function rgProduction(x, noMin) {
         const P = x.productivity / 100, W = x.mineWorkers + x.mineSlaves, dig = 1 + 0.05 * x.digging;
         const pc = (k) => 1 + (x[k] || 0) / 100, w = (k) => (x[k] == null ? 100 : x[k]) / 100, lv = (k) => x[k] || 0;
         const furn = w('furnWork') * Math.pow(lv('furnace'), 1.2);
         // The game never makes less than 3 coal, 2 iron and 1 gold (since v4.7.1): the total made (workers + facilities) is raised to
         // that minimum, then what Coal Power and the Blast Furnace use is taken off
-        const coal = Math.max(3, 0.01 * Math.pow(W, 0.42) * dig * P * pc('cCoalW') + Math.round(2 * w('cutWork') * Math.pow(lv('cutters'), 1.2)))
+        const mn = (m, v) => noMin ? v : Math.max(m, v);
+        const coal = mn(3, 0.01 * Math.pow(W, 0.42) * dig * P * pc('cCoalW') + Math.round(2 * w('cutWork') * Math.pow(lv('cutters'), 1.2)))
                    - 1.2 * Math.ceil(w('cpWork') * Math.pow(lv('coalPower'), 1.1)) - Math.round(5 * furn);
-        const iron = Math.max(2, 0.01 * Math.pow(W, 0.4) * dig * P * pc('cIronW')
+        const iron = mn(2, 0.01 * Math.pow(W, 0.4) * dig * P * pc('cIronW')
                    + 0.3 * Math.round(2 * w('ironWork') * Math.pow(x.ironMines, 1.2)) * (1 + 0.05 * x.ironMining) * pc('cIronM') + (x.ironPT || 0)) - Math.round(2 * furn);
-        const gold = Math.max(1, 0.01 * Math.pow(W, 0.32) * dig * pc('cGoldM') * pc('cGoldW') * P
+        const gold = mn(1, 0.01 * Math.pow(W, 0.32) * dig * pc('cGoldM') * pc('cGoldW') * P
                    + 0.3 * Math.round(w('goldWork') * Math.pow(x.goldMines, 1.2)) * (1 + 0.05 * x.goldMining) + (x.goldPT || 0));
         return { Coal: coal, Iron: iron, Gold: gold, Steel: Math.floor(3 * furn) };
     }
@@ -4726,22 +4728,24 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             const m = (market?.resources || []).find(r => r.name.toLowerCase() === name.toLowerCase());
             return m ? (sh.basis === 'buy' ? m.buyPrice : m.sellPrice) : null;
         };
-        const a = rgProduction(now), b = rgProduction(cmp);
+        const a = rgProduction(now), b = rgProduction(cmp), aT = rgProduction(now, true), bT = rgProduction(cmp, true);
         const names = RG_RES, turnTpd = tpd, passTicks = rgPassiveOn() ? 1440 : 0;
-        tpd = turnTpd + passTicks + rgRefill();   // made per day = per turn × (turns + free ticks + Turn Refill)
+        tpd = turnTpd + passTicks + rgRefill();
+        // made per day = per turn × (turns + Turn Refill) + per free tick × 1,440 (free ticks have no 3 / 2 / 1 minimum, since v4.12.1)
+        const dayOf = (p, pT, n) => p[n] * (turnTpd + rgRefill()) + pT[n] * passTicks;
         const fmtN = (n) => Math.abs(n) < 1e3 ? (Math.round(n * 10) / 10).toLocaleString() : fmt(n);
         const sign = (n) => (n > 0 ? '+' : n < 0 ? '−' : '±') + fmtN(Math.abs(n));
         let cpt = 0, cpd = 0, dCpd = 0;
         const rowsNow = names.map(n => {
-            const p = price(n), perDay = a[n] * tpd;
+            const p = price(n), perDay = dayOf(a, aT, n);
             if (p != null) { cpt += a[n] * p; cpd += perDay * p; }
             return n.padEnd(6) + fmtN(a[n]).padStart(9) + fmtN(perDay).padStart(10) + (p != null ? fmt(perDay * p) : 'no price').padStart(13);
         });
         const changed = RG_FIELDS.some(f => f.key && cmp[f.key] !== now[f.key]);
         const rowsCmp = names.map(n => {
-            const p = price(n), dt = b[n] - a[n];
-            if (p != null) dCpd += dt * tpd * p;
-            return n.padEnd(6) + sign(dt).padStart(9) + sign(dt * tpd).padStart(10) + (p != null ? sign(dt * tpd * p) : '—').padStart(13);
+            const p = price(n), dt = b[n] - a[n], dd = dayOf(b, bT, n) - dayOf(a, aT, n);
+            if (p != null) dCpd += dd * p;
+            return n.padEnd(6) + sign(dt).padStart(9) + sign(dd).padStart(10) + (p != null ? sign(dd * p) : '—').padStart(13);
         });
         out.textContent = [
             `${turnTpd.toLocaleString()} turns/day${passTicks ? ' + 1,440 free ticks' : ''}${rgRefill() ? ' + 10,000 Turn Refill' : ''} = ${Math.round(tpd).toLocaleString()} per day · ${sh.basis} prices` + (market ? ` (market ${new Date(market.savedAt).toLocaleDateString()})` : ' · scan Market for prices'),
@@ -7657,7 +7661,9 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     setInterval(() => { if (!sbView) checkUpdate(false, 15 * 60e3); }, 15 * 60e3);
     setInterval(() => { try { readGameOrder(); } catch (e) {} }, 3000);
     // Turns you hold, read from the game's top bar (#turns_bar) on any page (since v4.10.1); saved only when it changes
-    function readTurnsBar() {
+    // Resource names in shared formulas come from the server: escaped before going into a RegExp (since v4.12.3)
+    function reEsc(v) { return String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+    function readTurnsBar() { if (isLocked() || sbView) return;   // nothing is read or saved while locked or viewing another player
         const xp = (q) => { try { return document.evaluate(q, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; } catch (e) { return null; } };
         const el = xp('/html/body/div[1]/section/my-app/div/upperbar/div/div/table[2]/tr[2]/td[2]/div/span/span') || xp('//upperbar//table[2]//tr[2]/td[2]/div/span/span')
             || document.querySelector('#turns_bar span span'); if (!el) return;
@@ -10488,7 +10494,8 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         out.style.whiteSpace = 'normal';
         const ti = document.getElementById('sa-fp-turns');
         if (ti && !ti.dataset.wired) { ti.dataset.wired = '1'; ti.value = GM_getValue('sa-fp-turns', ''); ti.addEventListener('change', () => { GM_setValue('sa-fp-turns', ti.value); fpCache = null; renderOptimizer(); }); }
-        const key = JSON.stringify([cap.available, GM_getValue('sa-fp-turns', ''), opts.map(o => o.label + ':' + o.L0)]);
+        // also the turns read from the top bar and each planet's Facilities scan (since v4.12.3)
+        const key = JSON.stringify([cap.available, GM_getValue('sa-fp-turns', ''), (GM_getValue('sa-turns-bar', null) || {}).v, planetIds().map(id => getFSlot(id)?.savedAt || ''), opts.map(o => o.label + ':' + o.L0)]);
         // A click on a planned buy shows its cost breakdown (since v4.9.0)
         out.onclick = (ev) => { const tr = ev.target.closest && ev.target.closest('tr[data-fpd]'); if (!tr) return;
             const d = out.querySelector(`tr[data-fpd-for="${tr.dataset.fpd}"]`); if (d) d.style.display = d.style.display === 'none' ? '' : 'none'; };
@@ -10639,6 +10646,18 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             if (it && new Date(inv.savedAt || 0).getTime() >= tAt) { tAt = new Date(inv.savedAt || 0).getTime(); turnsNow = it.count ?? it.value ?? it.amount ?? null; } });
         { const tb = GM_getValue('sa-turns-bar', null); if (tb && tb.v != null && tb.at >= tAt) turnsNow = tb.v; }   // the top bar (since v4.10.1)
         const typedT = parseNumber(GM_getValue('sa-fp-turns', '')), T = Math.max(0, Math.round(typedT ?? turnsNow ?? 0));
+        // What printing a stored turn makes (since v4.12.2): the Value Optimizer's methods best first, each up to its daily cap
+        // (print cap, unit sell limits), for the turns you hold. A turn's value no longer grows with your income.
+        const segs = [];
+        if (vp && !vp.error && vp.ranked) { const ucap = {}; Object.entries(vp.unitInfo || {}).forEach(([k, u]) => ucap[k] = u.cap); let capP = vp.A.turnsPerDay ?? Infinity, lft = T;
+            vp.ranked.forEach(m => { if (lft <= 0) return;
+                const n = m.kind === 'print' ? Math.min(lft, capP) : m.kind === 'units' ? Math.min(lft, (ucap[m.group] ?? Infinity) / m.units) : lft; if (!(n > 0)) return;
+                if (m.kind === 'print') capP -= n; if (m.kind === 'units') ucap[m.group] -= n * m.units; lft -= n; segs.push({ label: m.label, per: m.perTurn, n }); }); }
+        const tvAt = (pc) => { let c = 0; for (const sg of segs) { if (pc < c + sg.n) return sg.per; c += sg.n; } return 0; };
+        const printK = (pc, k) => { const parts = []; let c = 0, v = 0, need = k;
+            for (const sg of segs) { if (need <= 0) break; const from = Math.max(pc, c), take = Math.min(need, c + sg.n - from);
+                if (take > 0) { parts.push({ label: sg.label, n: take, v: take * sg.per }); v += take * sg.per; need -= take; } c += sg.n; }
+            return { v, parts }; };
         // One goal (since v4.7.0): the most increased profit a day from your credits (and what they're worth) and turns together.
         // No pay-back limit unless one is typed; every level that adds profit is fair game, the most profit per credit first.
         const H = Infinity;
@@ -10692,42 +10711,64 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
         const inc0 = base + tpd * tv;
         const run = (B, keep, ms, act) => { dl = Date.now() + ms; cut = false;
             const lv = all.map(o => o.L0), rows = [], batches = []; let inc = 0, spent = 0, left = T, t = 0, made = 0, tTr = 0, tRG = 0, tPr = 0;
-            const st = { cash: cap.available, tl: 0, tvN: tv, stock: {} };
+            let pc = 0; const st = { cash: cap.available, tl: 0, tvN: tvAt(0), stock: {} };
+            const doPrint = (got, n) => { const pk = printK(pc, n); pc += n; st.cash += pk.v; made += pk.v; tPr += n; st.tl -= n; st.tvN = tvAt(pc);
+                if (keep) { pk.parts.forEach(x => got.tus.push({ what: `Printing: ${x.label}`, turns: x.n, credits: x.v })); got.run = got.tus.length; } return pk.v; };
             const est = {}, es = (slot) => est[slot] || (est[slot] = fpEnergyState(slot));
-            const addRow = (got, key, a, e, r) => { const d = got[key] || (got[key] = { a, e, cr: 0, val: 0, credits: 0, untr: 0, trT: 0, trV: 0, eng: 0, mats: {} });
+            // each batch keeps its upgrades in the order bought and its turns in the order used (since v4.11.2)
+            // within one run of the same upgrade, the same kind of turn use is added up into one line
+            const tuAdd = (got, what, turns) => { if (!(turns > 0)) return; const l = got.tus.slice(got.run || 0).find(u => u.what === what); if (l) l.turns += turns; else got.tus.push({ what, turns }); };
+            const addRow = (got, key, a, e, r) => { let d = got.list[got.list.length - 1];
+                if (!d || d.n !== key) { got.run = got.tus.length; got.list.push(d = { n: key, a, e, cr: 0, val: 0, credits: 0, untr: 0, trT: 0, trV: 0, eng: 0, mats: {} }); }
+                tuAdd(got, `Training for ${key}`, r.trT); Object.entries(r.mats).forEach(([n, m]) => tuAdd(got, `Resource Gen for ${n} (${key})`, m.k));
                 d.e = e; d.cr += r.cr; d.val += r.val; d.credits += r.p.credits; d.untr += r.p.untr; d.trT += r.trT; d.trV += r.trT * st.tvN; d.eng += r.p.eng || 0;
                 Object.entries(r.mats).forEach(([n, m]) => { const x = d.mats[n] || (d.mats[n] = { q: 0, stock: 0, made: 0, k: 0, bought: 0, v: 0 });
                     ['q', 'stock', 'made', 'k', 'bought', 'v'].forEach(k2 => x[k2] += m[k2]); if (m.at) x.at = m.at; }); };
-            const buyAll = (got) => { for (let k = 0; k < 300; k++) { if (Date.now() > dl) { cut = true; break; }
-                    let best = -1, br = 1 / H, bp = null, bcov = null, bx = null;
+            // Power can run short during the plan (since v4.12.0): a buy that needs more ⚡ than the planet has adds to that planet's
+            // shortfall, and the producers' cost (estimated now) is held back as a debt the rest of your credits and turns must cover.
+            // In the last batch the producers are bought (settle), so the plan always ends power positive on every planet.
+            let debt = 0;
+            const buyAll = (got, noE) => { for (let k = 0; k < 300; k++) { if (Date.now() > dl) { cut = true; break; }
+                    let best = -1, br = 1 / H, bp = null, bev = 0, bup = 0, bx = null;
                     all.forEach((o, i) => { if (act && !act[i]) return; const x = at(i, lv[i]); if (!x.p || !(x.g > 0)) return; const lo = x.p.credits + x.p.untr; if (lo > 0 && x.g / lo <= br) return;
-                        let cov = null, list = [x.p], up = 0, dE = 0;
+                        let up = 0, dE = 0, ev = 0;
                         if (o.enF && o.slot) { dE = fpEffAt(o.enF, lv[i] + 1) - fpEffAt(o.enF, lv[i]);
-                            if (dE > 0) { const s0 = es(o.slot); cov = fpCoverEnergy(o.slot, s0, dE - Math.max(0, s0.spare), false); if (!isFinite(cov.cost)) return;
-                                up = cov.up; list = cov.buys.map(b => facParts(fpFormula(b.n), o.slot, b.a, b.e, b.n)).concat([x.p]); } }
+                            if (dE > 0) { const s0 = es(o.slot), need = dE - Math.max(0, s0.spare);
+                                if (need > 0) { if (noE) return; const cov = fpCoverEnergy(o.slot, s0, need, false); if (!isFinite(cov.cost)) return; up = cov.up; ev = cov.cost; } } }
                         const g = x.g - up; if (!(g > 0)) return;
-                        const pay = payAll(list, st); if (!pay || !(pay.val > 0)) return;
-                        const r = g / pay.val; if (r > br) { br = r; best = i; bp = pay; bcov = cov; bx = dE; } });
+                        const pay = payAll([x.p], st); if (!pay || !(pay.val > 0)) return;
+                        // the power debt must still be payable from what's left: credits, plus every turn not used yet at today's value
+                        if (debt + ev > 0 && debt + ev > pay.s2.cash + (pay.s2.tl + left) * st.tvN) return;
+                        const r = g / (pay.val + ev); if (r > br) { br = r; best = i; bp = pay; bev = ev; bup = up; bx = dE; } });
                     if (best < 0) break;
                     const o = all[best];
-                    if (bcov) { const s0 = es(o.slot), S = s0.spare; let gotE = 0;
-                        if (bcov.buys.length) { const cov = fpCoverEnergy(o.slot, s0, bx - Math.max(0, S), true); gotE = cov.got || 0; inc -= cov.up;
-                            if (keep) cov.buys.forEach((b, j) => addRow(got, `${b.n} (${shortName(o.slot)}) for energy`, b.a, b.e, bp.res[j])); }
-                        s0.spare = S + gotE - bx; }
+                    if (bx > 0) { es(o.slot).spare -= bx; debt += bev; inc -= bup; }
                     const own = bp.res[bp.res.length - 1];
                     if (keep) addRow(got, o.label, lv[best], lv[best] + 1, own);
                     bp.res.forEach(r => { tTr += r.trT; tRG += r.rgT; spent += r.cr; });
                     st.cash = bp.s2.cash; st.tl = bp.s2.tl; st.stock = bp.s2.stock;
                     inc += at(best, lv[best]).g; lv[best]++; } };
-            const push = (got, tt) => { if (keep) Object.entries(got).forEach(([n, d]) => rows.push({ t: tt, n, a: d.a, e: d.e, c: d.val, d })); };
-            { const got = {}, i0 = inc; buyAll(got); push(got, 0); if (keep && inc !== i0) batches.push({ t: 0, b: 0, tr: 0, rg: 0, pr: 0, v: 0, add: inc - i0, pct: inc0 + i0 > 0 ? (inc - i0) / (inc0 + i0) * 100 : null }); }
-            while (left > 0 && !cut) { const b = Math.min(B, left); left -= b; t++; st.tl += b; st.tvN = tv * (inc0 > 0 ? (inc0 + inc) / inc0 : 1);
-                const tr0 = tTr, rg0 = tRG, i0 = inc, got = {}; buyAll(got);
+            // Buy the producers each planet that's short needs (credits and turns; prints some turns if credits run short)
+            const settle = (got) => { Object.keys(est).forEach(sl => { const s0 = est[sl];
+                    for (let k = 0; k < 12 && s0.spare < 0; k++) {
+                        const cov = fpCoverEnergy(sl, s0, -s0.spare, false); if (!isFinite(cov.cost) || !cov.buys.length) break;
+                        const pay = payAll(cov.buys.map(b => facParts(fpFormula(b.n), sl, b.a, b.e, b.n)), st);
+                        if (pay) { const c2 = fpCoverEnergy(sl, s0, -s0.spare, true); s0.spare += c2.got || 0;
+                            if (keep) c2.buys.forEach((b, j) => addRow(got, `${b.n} (${shortName(sl)}) for energy`, b.a, b.e, pay.res[j]));
+                            pay.res.forEach(r => { tTr += r.trT; tRG += r.rgT; spent += r.cr; }); st.cash = pay.s2.cash; st.tl = pay.s2.tl; st.stock = pay.s2.stock; break; }
+                        if (!(st.tl >= 1)) break;
+                        doPrint(got, Math.max(1, Math.ceil(st.tl / 4))); } });
+                debt = 0; };
+            const push = (got, tt) => { if (keep) got.list.forEach(d => rows.push({ t: tt, n: d.n, a: d.a, e: d.e, c: d.val, d })); };
+            { const got = { list: [], tus: [] }, i0 = inc; buyAll(got, T === 0); if (T === 0) settle(got); push(got, 0); if (keep && got.list.length) batches.push({ t: 0, b: 0, tr: 0, rg: 0, pr: 0, v: 0, tus: got.tus, add: inc - i0, pct: inc0 + i0 > 0 ? (inc - i0) / (inc0 + i0) * 100 : null }); }
+            while (left > 0 && !cut) { const b = Math.min(B, left); left -= b; t++; st.tl += b; st.tvN = tvAt(pc);
+                const tr0 = tTr, rg0 = tRG, i0 = inc, got = { list: [], tus: [] }; buyAll(got); if (left === 0) settle(got);
                 // every turn still left in this batch prints credits, which are spent straight away
-                const pr = Math.max(0, Math.round(st.tl)), v = pr * st.tvN; st.cash += v; made += v; tPr += pr; st.tl = 0; buyAll(got);
-                if (keep) batches.push({ t, b, tr: tTr - tr0, rg: tRG - rg0, pr, v, add: inc - i0, pct: inc0 + i0 > 0 ? (inc - i0) / (inc0 + i0) * 100 : null });
+                const pr = Math.max(0, Math.round(st.tl)), v = pr > 0 ? doPrint(got, pr) : 0; st.tl = 0; buyAll(got, left === 0);
+                if (keep) batches.push({ t, b, tus: got.tus, tr: tTr - tr0, rg: tRG - rg0, pr, v, add: inc - i0, pct: inc0 + i0 > 0 ? (inc - i0) / (inc0 + i0) * 100 : null });
                 push(got, t); }
-            return { inc, spent, credits: st.cash, rows, made, batches, tTr, tRG, tPr, cut };
+            const short = Object.keys(est).filter(sl => est[sl].spare < -1e-9).map(sl => `${shortName(sl)} ${ffExact(-est[sl].spare)} ⚡/tick`);
+            return { inc, spent, credits: st.cash, rows, made, batches, tTr, tRG, tPr, cut, short };
         };
         const typed = 0, minB = Math.max(1, Math.ceil(T / 300));
         const sizes = typed > 0 ? [Math.max(typed, minB)] : [...new Set([10, 25, 50, 100, 250, 1000, minB].map(b => Math.max(b, minB)))].sort((a, b) => a - b);
@@ -10753,24 +10794,35 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             <tr><td>Upgrades compared</td><td class="sa-num">best ${bestK.k} of ${rank.length}</td></tr>
             <tr><td>Turns to spend</td><td class="sa-num">${T.toLocaleString()}${typedT != null ? ' (typed)' : turnsNow != null ? ' (all you have)' : ''}${T ? ` · in batches of ${bestB.B.toLocaleString()}` : ''}</td></tr>
             <tr><td>Credits to spend</td><td class="sa-num">${f(plan.spent)} <span style="color:var(--muted)">(${f(cap.available)} on hand + ${f(plan.made)} from turns)</span></td></tr>
+            ${segs.length ? `<tr><td>A printed turn makes</td><td class="sa-num">${segs.map(x => `${escapeHtml(x.label)}: ${f(x.per)} (up to ${tn(x.n)} turns)`).join('<br>')}</td></tr>` : ''}
             ${T ? `<tr><td>Turns used</td><td class="sa-num">${tn(plan.tTr)} training · ${tn(plan.tRG)} Resource Gen · ${tn(plan.tPr)} printing credits</td></tr>` : ''}</tbody></table>`);
-        if (plan.batches.length) L.push(`<details style="margin:4px 0"><summary>Turns and profit per batch</summary><div style="overflow-x:auto"><table class="sa-unit-table"><thead><tr><th>Batch</th><th class="sa-num">Turns</th><th class="sa-num">Training</th><th class="sa-num">Resource Gen</th><th class="sa-num">Printing</th><th class="sa-num">Credits printed</th><th class="sa-num">Profit/day added</th><th class="sa-num">% increase</th></tr></thead><tbody>${
-            plan.batches.map(x => `<tr><td>${x.t || 'now'}</td><td class="sa-num">${x.b.toLocaleString()}</td><td class="sa-num">${tn(x.tr)}</td><td class="sa-num">${tn(x.rg)}</td><td class="sa-num">${tn(x.pr)}</td><td class="sa-num">${f(x.v)}</td><td class="sa-num">+${f(x.add)}</td><td class="sa-num">${x.pct != null ? '+' + escapeHtml(ffExact(x.pct)) + '%' : '—'}</td></tr>`).join('')}</tbody></table></div></details>`);
         if (T === 0 && turnsNow == null && typedT == null) L.push('<div class="sa-slot-meta sa-warn">Your turns weren\'t found: open any game page so the top bar is read, or type Turns to spend.</div>');
         if (cut) L.push('<div class="sa-slot-meta sa-warn">Stopped after 2 seconds, so this is partial: type fewer turns.</div>');
-        L.push('<div class="sa-slot-meta">Rows ending "for energy" are producer levels the other buys need to stay powered.</div>');
+        L.push('<div class="sa-slot-meta">Power may run short between batches; rows ending "for energy" are the producer levels bought in the last batch so every planet ends power positive.</div>');
+        if (plan.short && plan.short.length) L.push(`<div class="sa-slot-meta sa-warn">Ends short on power: ${escapeHtml(plan.short.join(', '))} (producers not affordable or need training turns)</div>`);
         if (!plan.rows.length) L.push('<div class="sa-empty">Nothing adds profit with what you have now.</div>');
-        else L.push(`<div style="overflow-x:auto"><table class="sa-unit-table"><thead><tr><th>When</th><th>Buy</th><th>Levels</th><th class="sa-num">Credit value</th></tr></thead><tbody>${
-            plan.rows.slice(0, 80).map((r, i) => { const d = r.d, ln = [], mu = (x) => ` <span style="color:var(--muted)">${escapeHtml(x)}</span>`;
+        else {
+            // One block per batch: its upgrades in the order bought (click one for its cost), then its turns in the order used
+            const rowHtml = (r, i) => { const d = r.d, ln = [], mu = (x) => ` <span style="color:var(--muted)">${escapeHtml(x)}</span>`;
                 if (d.credits) ln.push(['Credits', f(d.credits), f(d.credits)]);
                 Object.entries(d.mats).forEach(([n, m]) => { const how = [m.bought ? `${ffExact(m.bought)} bought` : '', m.made ? `${ffExact(m.made)} made with ${tn(m.k)} turns of Resource Gen${m.at ? ' on ' + shortName(m.at) : ''}` : '', m.stock ? `${ffExact(m.stock)} from Resource Gen leftovers` : ''].filter(Boolean).join(', ');
                     ln.push([escapeHtml(n), escapeHtml(ffExact(m.q)) + (how ? mu(how) : ''), f(m.v)]); });
                 if (d.trT || d.eng) ln.push([d.eng ? 'Engineers to train' : 'Training', (d.eng ? escapeHtml(ffExact(d.eng)) : '') + mu(`${tn(d.trT)} turns`), f(d.trV)]);
                 if (d.untr) ln.push(['Untrained units used', '', f(d.untr)]);
-                const det = `<tr class="sa-fp-det" data-fpd-for="${i}" style="display:none"><td colspan="4"><table class="sa-unit-table sa-stmt" style="margin:2px 0 6px"><tbody>${
+                const det = `<tr class="sa-fp-det" data-fpd-for="${i}" style="display:none"><td colspan="3"><table class="sa-unit-table sa-stmt" style="margin:2px 0 6px"><tbody>${
                     ln.map(x => `<tr><td>${x[0]}</td><td class="sa-num">${x[1]}</td><td class="sa-num">${x[2]}</td></tr>`).join('')}
                     <tr class="sa-stmt-total"><td>Credit value</td><td class="sa-num">${mu(`${f(d.cr)} credits + ${tn(d.trT + Object.values(d.mats).reduce((t, m) => t + m.k, 0))} turns`)}</td><td class="sa-num">${f(d.val)}</td></tr></tbody></table></td></tr>`;
-                return `<tr data-fpd="${i}" style="cursor:pointer" title="Click for the cost in credits, resources and their credit value"><td>${when(r.t)}</td><td>${escapeHtml(r.n)} <span style="color:var(--muted)">▸</span></td><td>${r.a} → ${r.e}</td><td class="sa-num">${f(r.c)}</td></tr>${det}`; }).join('')}</tbody></table></div>${plan.rows.length > 80 ? `<div class="sa-slot-meta">… and ${plan.rows.length - 80} more buys.</div>` : ''}`);
+                return `<tr data-fpd="${i}" style="cursor:pointer" title="Click for the cost in credits, resources and their credit value"><td>${escapeHtml(r.n)} <span style="color:var(--muted)">▸</span></td><td>${r.a} → ${r.e}</td><td class="sa-num">${f(r.c)}</td></tr>${det}`; };
+            let ri = 0;
+            const blocks = plan.batches.slice(0, 100).map((x, bi) => { const rs = plan.rows.filter(r => r.t === x.t);
+                const ups = rs.length ? `<table class="sa-unit-table" style="margin:4px 0"><thead><tr><th>Upgrade (in order)</th><th>Levels</th><th class="sa-num">Credit value</th></tr></thead><tbody>${rs.map(r => rowHtml(r, ri++)).join('')}</tbody></table>`
+                    : '<div class="sa-slot-meta">No upgrades: the credits are kept for the next batch.</div>';
+                const tus = x.tus && x.tus.length ? `<div class="sa-slot-meta" style="margin:2px 0 2px">Turns used, in order:</div><ol style="margin:0 0 4px 18px; padding:0">${
+                    x.tus.map(u => `<li>${escapeHtml(u.what)}: ${tn(u.turns)} turns${u.credits != null ? ` → ${f(u.credits)} credits` : ''}</li>`).join('')}</ol>` : '';
+                const head = `${x.t ? `Batch ${x.t} · ${x.b.toLocaleString()} turns` : 'Now · credits on hand'} · +${f(x.add)} profit a day${x.pct != null ? ` (+${escapeHtml(ffExact(x.pct))}%)` : ''}`;
+                return `<details${bi < 3 ? ' open' : ''} style="margin:4px 0"><summary><b>${head}</b></summary><div style="overflow-x:auto">${ups}${tus}</div></details>`; });
+            L.push(blocks.join('') + (plan.batches.length > 100 ? `<div class="sa-slot-meta">… and ${plan.batches.length - 100} more batches.</div>` : ''));
+        }
         const warn = [...new Set([...notes, ...fnotes])];
         if (warn.length) L.push(`<div class="sa-slot-meta" style="margin-top:6px; color:var(--warn, #e0b050)">${warn.map(escapeHtml).join('<br>')}</div>`);
         out.style.whiteSpace = 'normal'; out.innerHTML = L.join('');
@@ -12160,7 +12212,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
             } catch (e) {}
             try { rg = rgModel(id); } catch (e) {}
             if (cg) income.passive.push([pn, cg.passiveDay]);
-            if (rg && rgPassiveOn()) { const p = rgProduction(rg.x), v = RG_RES.reduce((t, n) => t + p[n] * 1440 * (rg.price(n) ?? 0), 0); if (v) income.resources.push([`${pn} (every tick, free)`, v]); }   // since v3.37.0
+            if (rg && rgPassiveOn()) { const p = rgProduction(rg.x, true), v = RG_RES.reduce((t, n) => t + p[n] * 1440 * (rg.price(n) ?? 0), 0); if (v) income.resources.push([`${pn} (every tick, free)`, v]); }   // since v3.37.0
         });
         // Turn spending follows the Value Optimizer plan (averaged over the week)
         let vp = null;
@@ -13203,7 +13255,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     // (they can be moved or sold), and facilities whose cost formula isn't known yet (listed).
     function abandonOf(p, memo) {
         if (!p.slot) return null; memo = memo || { pt: {}, ac: {} };
-        const price = (n) => { const m = marketRes(new RegExp('^' + n, 'i')); if (!m) return null; const a = [m.sellPrice, m.buyPrice].filter(x => x != null); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : null; };
+        const price = (n) => { const m = marketRes(new RegExp('^' + reEsc(n), 'i')); if (!m) return null; const a = [m.sellPrice, m.buyPrice].filter(x => x != null); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : null; };
         const out = { credits: 0, parts: [], unknown: [], turns: 0, units: [], noPrice: new Set() };
         const mats = (o) => { let t = 0; Object.entries(o).forEach(([n, q]) => { if (!q) return; const pr = price(n); if (pr == null) out.noPrice.add(n); else t += q * pr; }); return t; };
         const add = (label, cr, m, save = 0, note = '') => { const v = cr + mats(m || {}); out.credits += v; out.saved = (out.saved || 0) + save; out.parts.push({ label: label + note, v }); };
@@ -14090,7 +14142,7 @@ const __SB_GM = { get: GM_getValue, set: GM_setValue, list: typeof GM_listValues
     function matsInCredits(m) {   // owned at sell price, missing at buy price (like the other cost calculators)
         const stock = {}; planetIds().forEach(id => (invLoad(id)?.items || []).forEach(i => { if (i.value != null) { const n = i.name.replace(/ #\d+$/, ''); stock[n] = (stock[n] || 0) + i.value; } }));
         let t = 0, missing = [];
-        Object.entries(m).forEach(([n, q]) => { const mk = marketRes(new RegExp('^' + n + '$', 'i')), have = Math.min(q, stock[n] || 0), buy = q - have;
+        Object.entries(m).forEach(([n, q]) => { const mk = marketRes(new RegExp('^' + reEsc(n) + '$', 'i')), have = Math.min(q, stock[n] || 0), buy = q - have;
             if (!mk) { missing.push(n); return; } t += have * (mk.sellPrice ?? mk.buyPrice ?? 0) + buy * (mk.buyPrice ?? mk.sellPrice ?? 0); });
         return { value: t, missing };
     }
